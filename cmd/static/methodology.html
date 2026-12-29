@@ -230,98 +230,6 @@ CO₂_mg/token = P_watts × intensity_kg/kWh × (1e6 mg/kg) / (3.6e6 J/kWh) / to
   decode.
 </p>
 
-<h3 id="frontier">Commercial frontier comparison — per-model physics estimate</h3>
-<p>
-  Rather than comparing against a fixed hypothetical workload, the dashboard computes
-  a <strong>per-model, apples-to-apples power comparison</strong>: for each NRP model's
-  actual observed token throughput (prompt and generation rates), what total power would
-  a commercial frontier model draw to serve the same tokens at the same rate?
-</p>
-<div class="callout">
-  <p><strong>Key principle:</strong> The comparison holds everything fixed except model
-  size — same tokens, same traffic level, <strong>same grid</strong>. The frontier model's
-  CO₂/token is computed using the same grid carbon intensity as the NRP model it's compared
-  against. This isolates the model size/energy tradeoff: a larger frontier model may produce
-  higher-quality output, but requires substantially more hardware — and therefore more
-  energy — to host and run. Because grid intensity is the same on both sides, the CO₂ ratio
-  equals the watts ratio.</p>
-</div>
-
-<h3>Commercial frontier model specification</h3>
-<p>
-  We model a commercial frontier LLM as a ~1.5 T parameter Mixture-of-Experts (MoE) with
-  ~300 B active parameters per token, served in FP8 on H100-80GB GPUs. This is an
-  informed estimate, not a known architecture — commercial providers (OpenAI, Anthropic,
-  Google) do not publicly disclose hardware configurations or per-query power measurements.
-  The closest available ground truth is Google's measured production figure of
-  <strong>0.24 Wh per median Gemini prompt</strong>
-  (<a href="https://arxiv.org/abs/2508.15734" target="_blank">arXiv:2508.15734</a>, August 2025),
-  covering accelerators, CPU, DRAM, and datacenter overhead. An independent bottom-up analysis
-  estimates a median of <strong>0.34 Wh per query</strong> (IQR: 0.18–0.67 Wh) for models
-  exceeding 200 B parameters on H100 hardware
-  (<a href="https://arxiv.org/abs/2509.20241" target="_blank">arXiv:2509.20241</a>).
-  Our physics-based idle floor of ~5,400 W for 24× H100 GPUs is consistent with these
-  per-query figures at realistic throughput: at 50 tok/s total and 0.34 Wh/query (~700 tokens),
-  the implied power draw is ~87 W above the idle floor, broadly consistent with our
-  marginal energy estimates below.
-</p>
-<table>
-  <tr><th>Parameter</th><th>Value</th><th>Derivation</th></tr>
-  <tr><td>Total parameters</td><td>~1.5 T</td><td>Frontier MoE estimate (2026)</td></tr>
-  <tr><td>Active parameters/token</td><td>~300 B</td><td>Typical MoE activation ratio</td></tr>
-  <tr><td>Weight memory (FP8)</td><td>~1.5 TB</td><td>1 byte/param × 1.5 T params</td></tr>
-  <tr><td>Minimum GPUs</td><td>24× H100-80GB</td><td>1.92 TB total HBM for weights + KV cache + activations</td></tr>
-  <tr><td>Idle power</td><td>225 W/GPU × 24 = <strong>5,400 W</strong></td><td>H100 SXM measured idle</td></tr>
-</table>
-
-<h3>Marginal token energy (above idle)</h3>
-<table>
-  <tr><th>Phase</th><th>Marginal energy</th><th>Derivation</th></tr>
-  <tr><td>Prefill (input tokens)</td><td>0.5 J/token</td><td>Compute-bound: 600 GFLOPS/token, 24× H100 at 60% util → 23,700 tok/s; additional power (700−225)×24 = 11,400 W → 0.48 J/tok</td></tr>
-  <tr><td>Decode (output tokens)</td><td>6 J/token</td><td>Memory-bandwidth-bound at low batch (B≈1–4, light traffic): must load 300 GB active weights per step; 80.4 TB/s → 270 tok/s; ~3,000 W additional → ~11 J at B=1, ~4 J at B=4</td></tr>
-</table>
-
-<h3>Per-model comparison formula</h3>
-<pre><code>frontier_watts = 24 × 225                                   # idle floor: 5,400 W
-               + prompt_tokens_per_sec × 0.5                 # marginal prefill
-               + generation_tokens_per_sec × 6.0             # marginal decode
-
-ratio = frontier_watts / nrp_measured_watts</code></pre>
-<p>
-  This formula is applied to each NRP model using its <em>actual observed</em>
-  prompt and generation token rates over the selected window. The result is shown when a
-  model's card is opened.
-</p>
-
-<h3>Example: Qwen3.5-397B at low traffic</h3>
-<pre><code>NRP measured:    783 W  (8× A100, real DCGM reading)
-Prompt rate:       3 tok/s
-Generation rate:  15 tok/s
-
-Commercial frontier equivalent:
-  Idle floor:    24 × 225 = 5,400 W
-  Prefill:        3 × 0.5 =     2 W
-  Decode:        15 × 6.0 =    90 W
-  Total:                    5,492 W
-
-Ratio: 5,492 / 783 = 7.0× — NRP uses 7× less energy for the same tokens.</code></pre>
-
-<div class="callout">
-  <p><strong>Why this is fair:</strong> Both sides include hosting costs. The NRP model
-  draws ~783 W to keep 8× A100 GPUs powered; the commercial frontier would draw ~5,400 W just to
-  keep 24× H100 GPUs powered. At low traffic, both clusters are underutilized — the
-  comparison reflects the real energy cost of maintaining each capability, not an idealized
-  marginal-only estimate for one side.</p>
-</div>
-<div class="callout">
-  <p><strong>What this doesn't measure:</strong> NRP figures are GPU power only (no CPU,
-  DRAM, PUE). Applying a typical 1.5–2× system-overhead correction to both sides would
-  preserve the ratio. Commercial cloud PUE (~1.1–1.3) vs. research facility PUE may
-  differ slightly but does not change the order-of-magnitude comparison.</p>
-</div>
-
-
-
 <h3>Energy per token</h3>
 <p>
   Joules per 1,000 tokens does not depend on the grid, so it compares hardware directly. It
@@ -364,15 +272,6 @@ Ratio: 5,492 / 783 = 7.0× — NRP uses 7× less energy for the same tokens.</co
   <li>Sites missing from the grid table use the US average</li>
   <li>DCGM reports a single power reading per GPU; we cannot decompose energy into prefill vs
     decode phases on the NRP side</li>
-  <li>The commercial frontier model spec is an informed estimate, not a known architecture.
-    No empirical per-token energy measurement exists for GPT-4, Claude 3/3.5/3.7, or Gemini 1.5/2.
-    The closest empirical anchor is Google's production measurement of 0.24 Wh/prompt for Gemini
-    Apps (arXiv:2508.15734). Our physics-based estimate is broadly consistent with this and with
-    independent bottom-up estimates (0.34 Wh median, arXiv:2509.20241)</li>
-  <li>Decode marginal energy (6 J/token) assumes light traffic. Several NRP models now serve
-    ten or more requests at once, so the estimate is too high for them;
-    commercial providers batching hundreds of concurrent requests achieve lower per-token
-    decode costs, but also require the same or greater hosting floor</li>
   <li>Agentic energy amplification is highly framework-dependent: measured research-grade
     frameworks show 62–137× energy vs single-turn (arXiv:2506.04301); production systems
     are likely lower but remain poorly characterized in the literature</li>
@@ -427,14 +326,6 @@ Ratio: 5,492 / 783 = 7.0× — NRP uses 7× less energy for the same tokens.</co
   <tr>
     <td><a href="https://arxiv.org/abs/2512.03024" target="_blank">TokenPowerBench (2025). arXiv:2512.03024.</a></td>
     <td>Comprehensive H100 benchmark of LLM inference power; MoE models ~2–3× more energy-efficient per token than dense equivalents</td>
-  </tr>
-  <tr>
-    <td><a href="https://arxiv.org/abs/2508.15734" target="_blank">Google (2025). <em>Measuring the environmental impact of delivering AI at Google Scale.</em> arXiv.</a></td>
-    <td>Only production-measured energy figure for a frontier commercial model: <strong>0.24 Wh median per Gemini prompt</strong> (August 2025); 33× efficiency gain year-over-year</td>
-  </tr>
-  <tr>
-    <td><a href="https://arxiv.org/abs/2509.20241" target="_blank">Luccioni et al. (2025). <em>Energy Use of AI Inference: Efficiency Pathways and Test-Time Compute.</em> arXiv.</a></td>
-    <td>Best bottom-up estimate for frontier &gt;200B models: <strong>0.34 Wh/query median</strong> (IQR: 0.18–0.67); agentic 15× token multiplier → ~13× energy increase</td>
   </tr>
   <tr>
     <td><a href="https://arxiv.org/abs/2506.04301" target="_blank"><em>The Cost of Dynamic Reasoning.</em> (2025). arXiv.</a></td>

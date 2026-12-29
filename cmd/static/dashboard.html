@@ -198,7 +198,6 @@
   .sheet .stats{grid-template-columns:repeat(auto-fill,minmax(min(100%,135px),1fr));margin-bottom:.9rem;}
   .sheet .stats-head{margin:0 0 .4rem;font-size:.75rem;}
   .sheet .stat-value{white-space:normal;overflow-wrap:anywhere;}
-  .frontier{font-size:.78rem;color:var(--ink-2);margin:-.4rem 0 1rem;}
   .range{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin:1.25rem 0 .9rem;}
   .range > span{font-size:.8rem;color:var(--muted);}
   .charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.8rem;}
@@ -411,11 +410,6 @@ const winLabel = w => ({'3h': '3 h', '24h': '24 h', '7d': '7 d', '15d': '15 d'}[
 const STATUS_LABEL = {generating: 'Generating', idle: 'Idle', offline: 'Offline'};
 const isOnline = m => m.status === 'generating' || m.status === 'idle';
 const nameOf = m => m.model_name.split('/').pop();
-
-// Commercial frontier estimate (see /methodology): hosting floor + marginal
-// per-token energy for a ~1.5T-param MoE on 24x H100.
-const FRONTIER = {idleW: 24 * 225, prefillJ: 0.5, decodeJ: 6.0};
-const frontierWatts = (p, g) => FRONTIER.idleW + p * FRONTIER.prefillJ + g * FRONTIER.decodeJ;
 
 // Everyday reference frames (sources in /methodology).
 const REF = {carGPerMile: 404, phoneChargeG: 8.22, fridgeW: 150, treeKgPerMonth: 1.75};
@@ -735,18 +729,13 @@ addEventListener('hashchange', () => {
 function renderSheetHead() {
   const m = data && data.models.find(x => x.id === openId);
   if (!m) return false;
-  const s = m.windows[win], w = s && s.power_watts, met = s ? s.metered_percent / 100 : 0;
-  // The same tokens on a frontier-scale deployment (see /methodology).
-  const on = w > 0 ? s.energy_kwh * 3.6e6 / w : 0; // metered seconds
-  const fw = on && met > 0.5 ? frontierWatts(s.prompt_tokens * met / on, s.generation_tokens * met / on) / w : null;
   document.getElementById('sheet-status').innerHTML = statusTag(m);
   document.getElementById('sheet-head').innerHTML = `
     <h2 id="sheet-title">${esc(nameOf(m))}</h2>
     <p class="meta">${replicaLine(m)} · served as <code>${esc(m.model_name)}</code></p>
     ${m.live ? `<div class="stats-head"><span>Now</span><span>updated ${new Date(data.updated_at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}</span></div><div class="stats">${liveStats(m.live)}</div>` : ''}
     ${windowHead(m)}${siteTable(m, true)}
-    <div style="margin:.8rem 0">${takeaways(m)}</div>${profile(m)}
-    ${fw ? `<p class="frontier" style="margin-top:.8rem">A frontier-scale commercial model would draw about ${fw >= 1.05 ? num(fw, 1) + '× more power' : fw < 0.95 ? num(1 / fw, 1) + '× less power' : 'the same power'} to serve these tokens (<a href="/methodology#frontier">estimate</a>).</p>` : ''}`;
+    <div style="margin:.8rem 0">${takeaways(m)}</div>${profile(m)}`;
   return true;
 }
 
