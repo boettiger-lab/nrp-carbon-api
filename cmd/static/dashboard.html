@@ -457,23 +457,29 @@ const unit = (v, u) => v === NA ? NA : `${v} <small>${u}</small>`;
 const letter = i => String.fromCharCode(65 + i);
 const hw = d => `${d.gpus_per_replica ? d.gpus_per_replica + '× ' : ''}${d.gpu_hardware}`;
 
-function tile(label, value, u) {
-  return `<div class="tile"><div class="tile-label">${label}</div><div class="tile-value">${value}</div><div class="tile-unit">${u}</div></div>`;
+function tile(label, value, u, title = '') {
+  return `<div class="tile"${title ? ` title="${esc(title)}"` : ''}><div class="tile-label">${label}</div><div class="tile-value">${value}</div><div class="tile-unit">${u}</div></div>`;
 }
 function renderSummary() {
-  const total = (list, f) => list.reduce((s, x) => s + (f(x) || 0), 0);
+  const sum = (list, f) => list.reduce((s, x) => s + (f(x) || 0), 0);
   const live = data.models.map(m => m.live).filter(Boolean), wins = data.models.map(m => m.windows[win]).filter(Boolean);
-  const g = total(wins, s => s.co2_grams), kwh = total(wins, s => s.energy_kwh);
-  // Tokens behind the CO₂: only those with a power reading.
-  const mg = total(wins, s => isNum(MG(s)) ? s.co2_grams : 0), tok = total(wins, s => isNum(MG(s)) ? s.co2_grams * 1e6 / MG(s) : 0);
-  const mean = kwh > 0 ? g / kwh / 1000 : null;
+  const gen = sum(wins, s => s.generation_tokens), prompt = sum(wins, s => s.prompt_tokens), reqs = sum(wins, s => s.requests);
+  const cached = prompt > 0 ? 100 * sum(wins, s => s.prompt_tokens * (s.cached_prompt_percent || 0) / 100) / prompt : null;
+  const kwh = sum(wins, s => s.energy_kwh), g = sum(wins, s => s.co2_grams);
+  const minutes = Math.min(win === '24h' ? 1440 : 10080, (new Date(data.updated_at) - new Date(data.data_start)) / 60000);
+  // The cards' own numbers added up, so the tile and the cards always agree.
+  const speed = sum(live, s => s.decode_tokens_per_sec), run = Math.round(10 * sum(live, s => s.requests_generating)) / 10, wait = sum(live, s => s.requests_waiting);
+  // Text models only, and only requests to replicas with a power reading.
+  const text = wins.filter(s => s.generation_tokens > 0), mreq = sum(text, s => s.metered_requests);
+  const wh = mreq > 0 ? 1000 * sum(text, s => s.energy_kwh) / mreq : null, mg = mreq > 0 ? 1000 * sum(text, s => s.co2_grams) / mreq : null;
+  const w = winLabel(win);
   document.getElementById('summary').innerHTML =
-      tile('GPU power now', watts(total(live, s => s.power_watts)), 'models shown below')
-    + tile('CO₂ now', kg(total(live, s => s.co2_grams_per_hour)) + '/h', 'at current draw')
-    + tile('Tokens now', compact(total(live, s => s.prompt_tokens_per_sec + s.generation_tokens_per_sec)) + ' /s', 'prompt + generated')
-    + tile(`CO₂, ${winLabel(win)}`, kg(g), `${num(kwh, 0)} kWh of GPU energy`)
-    + tile(`CO₂ per ${TOK()}`, tok > 0 ? g3(mg * 1e6 / tok) + ' mg' : NA, `every metered replica, ${winLabel(win)}`)
-    + tile('Mean grid intensity', num(mean, 2), `kg CO₂/kWh by energy used; US ${num(data.us_average_kg_per_kwh, 2)}`);
+      tile(`Tokens generated, ${w}`, compact(gen), `from ${compact(prompt)} prompt tokens` + (isNum(cached) ? `, ${num(cached, 0)}% cached` : ''))
+    + tile(`Requests, ${w}`, compact(reqs), minutes > 0 ? `${num(reqs / minutes, 0)} per minute on average` : '')
+    + tile('Generating now', `${num(speed, 0)} tok/s`, `${num(run, run % 1 ? 1 : 0)} requests running, ${compact(wait)} waiting`, "The models' Decode speeds added up")
+    + tile(`Energy, ${w}`, num(kwh, 0) + ' kWh', `${watts(sum(live, s => s.power_watts))} now`, 'GPU energy of every replica with a power reading, idle time included')
+    + tile(`CO₂, ${w}`, kg(g), `${kg(sum(live, s => s.co2_grams_per_hour))}/h now, grid mean ${num(kwh > 0 ? g / kwh / 1000 : null, 2)} kg/kWh`, `Grid mean is weighted by the energy used at each site; the US average is ${num(data.us_average_kg_per_kwh, 2)}`)
+    + tile(`Energy per request, ${w}`, isNum(wh) ? num(wh, 2) + ' Wh' : NA, isNum(mg) ? `${num(mg, 0)} mg CO₂, idle power included` : '', 'GPU energy divided by the requests completed, for text models on replicas with a power reading');
 }
 
 // ---- cards -------------------------------------------------------------------

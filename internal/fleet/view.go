@@ -27,6 +27,7 @@ type Stats struct {
 	PromptTokens float64  `json:"prompt_tokens"`
 	GenTokens    float64  `json:"generation_tokens"`
 	Requests     float64  `json:"requests"`
+	MeteredReqs  float64  `json:"metered_requests"` // those behind energy_kwh
 	CachedPct    *float64 `json:"cached_prompt_percent,omitempty"`
 	UtilPct      *float64 `json:"gpu_util_percent,omitempty"`
 	PromptPerSec float64  `json:"prompt_tokens_per_sec"`
@@ -98,6 +99,7 @@ func ref(v float64) *float64 { return &v }
 type sum struct {
 	joules, grams               float64
 	prompt, cached, gen, reqs   float64
+	mReqs                       float64
 	mTokens, mNew               float64 // tokens, and uncached tokens, of metered steps
 	decodeS, waiting            float64
 	utilSum, utilN, secs, mSecs float64
@@ -117,6 +119,7 @@ func (a *sum) add(k replica, ts int64, c *Cell, intensity float64) {
 		j := c.Watts * stepSec
 		a.joules, a.grams, a.mSecs = a.joules+j, a.grams+j/3.6e6*intensity*1000, a.mSecs+stepSec
 		a.mTokens += c.Prompt + c.Gen
+		a.mReqs += c.Reqs
 		a.mNew += math.Max(0, c.Prompt-c.Cached) + c.Gen
 		if a.metered == nil {
 			a.metered = map[int64]bool{}
@@ -145,7 +148,7 @@ const minRate = 5
 // stats turns the sums into figures. span is the wall-clock length in seconds
 // that rates and mean power are taken over.
 func (a *sum) stats(span float64, live bool) *Stats {
-	st := &Stats{PromptTokens: math.Round(a.prompt), GenTokens: math.Round(a.gen), Requests: math.Round(a.reqs),
+	st := &Stats{PromptTokens: math.Round(a.prompt), GenTokens: math.Round(a.gen), Requests: math.Round(a.reqs), MeteredReqs: math.Round(a.mReqs),
 		PromptPerSec: round(a.prompt/span, 1), GenPerSec: round(a.gen/span, 1), Hours: round(a.secs/3600, 1)}
 	if live {
 		st.Waiting = math.Round(a.waiting)

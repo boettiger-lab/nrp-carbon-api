@@ -79,6 +79,7 @@ func fixture(t *testing.T) *Snapshot {
 		"prompt": {sr(pod("ca-inference-0"), 270000), sr(pod("ne-0"), 270000), sr(pod("mo-0"), 900000)},
 		"cached": {sr(pod("ca-inference-0"), 0), sr(pod("ne-0"), 180000)},
 		"gen":    {sr(pod("ca-inference-0"), 30000), sr(pod("ne-0"), 30000), sr(pod("mo-0"), 30000)},
+		"reqs":   {sr(pod("ca-inference-0"), 30), sr(pod("ne-0"), 20), sr(pod("mo-0"), 50)},
 		"decode": {sr(pod("ca-inference-0"), 600), sr(pod("ne-0"), 300), sr(pod("mo-0"), 300)},
 		"busy":   {sr(pod("ca-inference-0"), 1), sr(pod("ne-0"), 0.5), sr(pod("mo-0"), 1)},
 	}
@@ -129,6 +130,9 @@ func TestUnmeteredReplicaDoesNotDiluteEnergy(t *testing.T) {
 	}
 	approx(t, "model J/1K, metered tokens only", m.Live.JPer1K, 1000)
 	approx(t, "model power", m.Live.PowerWatts, 2000)
+	if w := m.Windows["24h"]; w.Requests != 100 || w.MeteredReqs != 50 {
+		t.Errorf("requests %v, metered %v, want 100 and 50", w.Requests, w.MeteredReqs)
+	}
 	if m.Live.MeteredPct > 40 || m.Live.MeteredPct < 38 {
 		t.Errorf("metered share %v, want 600K of 1.53M", m.Live.MeteredPct)
 	}

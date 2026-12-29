@@ -324,6 +324,17 @@ Ratio: 5,492 / 783 = 7.0× — NRP uses 7× less energy for the same tokens.</co
   is high when a model has little traffic, when it has more GPUs than its traffic needs, and
   when a dense model computes with every parameter for each token.
 </p>
+<h3>Energy per request</h3>
+<p>
+  The figure at the top of the page is the GPU energy in the window divided by the requests
+  completed. It covers the models that generate text, on replicas with a GPU power reading,
+  and includes the power they draw while idle. It depends on how long requests are and how
+  busy the replicas are, so it describes the service as used and not one model's efficiency.
+</p>
+<p>
+  The token total at the top counts generated tokens only. Prompt tokens are about 30 times
+  as many, and most of them are read from the cache.
+</p>
 <h3>Cumulative CO₂</h3>
 <p>
   The cumulative chart adds up the energy of each step times the grid intensity of the site
