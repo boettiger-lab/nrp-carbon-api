@@ -272,3 +272,12 @@ func TestStepWithoutPowerAnywhereIsDropped(t *testing.T) {
 		t.Errorf("%d steps kept, want the one with every metric", n)
 	}
 }
+
+// Every vLLM query must drop duplicate scrapes before it adds anything up.
+func TestQueriesCountEachScrapeOnce(t *testing.T) {
+	for name, q := range queries() {
+		if strings.Contains(q, "vllm:") && !strings.Contains(q, "sum by (namespace, pod) (avg without (job, service") && !strings.Contains(q, "model_name) (avg without (job, service") {
+			t.Errorf("%s adds up duplicate scrapes: %s", name, q)
+		}
+	}
+}

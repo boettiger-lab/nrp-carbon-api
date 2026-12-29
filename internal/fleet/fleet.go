@@ -86,8 +86,14 @@ func New(p Prom) *Store {
 		reqGPU: map[podID]nodeGPU{}, nodes: map[string]nodeInfo{}, ttft: map[string]map[string]float64{}, now: time.Now}
 }
 
+// once averages the copies of a series that differ only in how it was scraped:
+// a pod matched by two Services is scraped twice, and a sum would double it.
+func once(expr string) string {
+	return `avg without (job, service, endpoint, instance) (` + expr + `)`
+}
+
 func byPod(expr string, extra string) string {
-	return fmt.Sprintf(`sum by (namespace, pod%s) (%s)`, extra, expr)
+	return fmt.Sprintf(`sum by (namespace, pod%s) (%s)`, extra, once(expr))
 }
 
 func rate(counter string) string {
@@ -492,7 +498,7 @@ func (s *Store) refreshLive() error {
 
 // refreshTTFT computes each model's median time to first token over w.
 func (s *Store) refreshTTFT(w string) error {
-	res, err := s.p.Query(`histogram_quantile(0.5, sum by (le, model_name) (rate(vllm:time_to_first_token_seconds_bucket{` + selector + `}[` + w + `])))`)
+	res, err := s.p.Query(`histogram_quantile(0.5, sum by (le, model_name) (` + once(`rate(vllm:time_to_first_token_seconds_bucket{`+selector+`}[`+w+`])`) + `))`)
 	if err != nil {
 		return err
 	}
