@@ -249,6 +249,23 @@
   .track .mark span{display:flex;}
   .profile-axis{position:relative;height:1rem;font-size:.66rem;color:var(--muted);margin-top:.25rem;}
   .profile-axis span{position:absolute;white-space:nowrap;}
+
+  /* ---- leaderboard: models ranked by use, speed and carbon ---- */
+  .boards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:1.25rem 2rem;}
+  .board h3{font-size:.8rem;font-weight:600;} .board>p{font-size:.7rem;color:var(--muted);margin-bottom:.45rem;}
+  .board ol{list-style:none;padding:0;margin:0;}
+  .rank{display:block;width:100%;padding:.28rem .3rem;border:0;border-radius:6px;background:none;color:var(--ink);font:inherit;font-size:.78rem;text-align:left;cursor:pointer;}
+  .rank:hover,.rank:focus-visible{background:var(--sunk);}
+  .rank-top{display:flex;gap:.45rem;align-items:baseline;}
+  .rank-n{color:var(--muted);width:1.2em;flex-shrink:0;text-align:right;font-variant-numeric:tabular-nums;}
+  .rank-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .rank-name small{color:var(--muted);font-size:.68rem;}
+  .rank-v{white-space:nowrap;font-weight:600;font-variant-numeric:tabular-nums;} .rank-v small{font-weight:400;color:var(--ink-2);font-size:.68rem;}
+  .rank-bar{display:block;height:8px;margin:.2rem 0 0 1.65em;background:var(--sunk);border-radius:0 4px 4px 0;}
+  .rank:hover .rank-bar{background:var(--border);}
+  .rank-bar i{display:block;height:100%;min-width:2px;border-radius:0 4px 4px 0;background:var(--c1);}
+  .rank-bar.co2 i{background:var(--c2);} .rank.off .rank-bar i{opacity:.45;}
+  .board .left-out{margin:.4rem 0 0 1.65em;}
 </style>
 </head>
 <body>
@@ -275,6 +292,10 @@
   </div>
 
   <div class="summary" id="summary"></div>
+  <section class="panel" aria-labelledby="lb-title">
+    <div class="panel-head"><h2 id="lb-title">Leaderboard</h2><p id="lb-note"></p></div>
+    <div class="boards" id="boards"></div>
+  </section>
   <div id="models"><p class="empty">Loading…</p></div>
 
   <section class="panel" aria-labelledby="all-title">
@@ -416,7 +437,7 @@ async function load() {
 }
 function render() {
   if (!data) return;
-  renderHealth(); renderControls(); renderSummary(); renderModels(); renderAll();
+  renderHealth(); renderControls(); renderSummary(); renderLeaderboard(); renderModels(); renderAll();
   if (openId) renderSheetHead();
 }
 function setHealth(kind, text) {
@@ -631,6 +652,35 @@ function renderAll() {
   document.getElementById('all').innerHTML = `<table class="sites"><thead><tr><th>Model</th><th>Site and hardware</th><th style="width:24%">Energy, J</th><th style="width:24%">CO₂, mg</th></tr></thead><tbody>${rows.map(r =>
     `<tr><td class="where">${esc(nameOf(r.m))}</td><td>${esc(r.d.site.name)}<div class="hw">${esc(hw(r.d))}</div></td><td>${g3(J(r.s))}${bar(J(r.s), jTop, '')}</td><td>${g3(MG(r.s))}${bar(MG(r.s), cTop, 'co2')}</td></tr>`).join('')}</tbody></table>`;
 }
+
+// ---- leaderboard ---------------------------------------------------------------
+// Speed and carbon need enough output to mean something.
+const MIN_RANKED = 10000;
+const windowOf = m => m.windows[win];
+const co2Of = s => MG(s), CO2_PER = () => per === 'all' ? '1K tokens' : '1K uncached tokens'; // follows the cached-token switch
+const shortName = m => [nameOf(m), ''];
+function renderLeaderboard() {
+  const rows = data.models.map(m => ({m, s: windowOf(m)})).filter(r => r.s && r.s.generation_tokens > 0);
+  const total = rows.reduce((t, r) => t + r.s.generation_tokens, 0), used = rows.filter(r => r.s.generation_tokens >= MIN_RANKED);
+  document.getElementById('lb-note').textContent = `Last ${winLabel(win)}` + (rows.some(r => !isOnline(r.m)) ? ', models now offline included' : '');
+  document.getElementById('boards').innerHTML = rows.length ? [
+    board('Tokens generated', 'Most first, with the share of all models', rows, rows, s => s.generation_tokens, v => `${compact(v)} <small>${v / total < .005 ? '&lt;1' : num(100 * v / total, 0)}%</small>`, -1),
+    board('Speed per request', 'Tokens per second one request sees, fastest first', rows, used, s => s.decode_tokens_per_sec_per_request, v => `${num(v, 1)} <small>tok/s</small>`, -1),
+    board(`CO₂ per ${CO2_PER()}`, 'Lowest first, idle power included', rows, used, co2Of, v => `${num(v, v >= 10 ? 1 : 2)} <small>mg</small>`, 1, 'co2'),
+  ].join('') : '<p class="empty">No tokens generated in this window.</p>';
+}
+function board(title, note, all, rows, value, show, dir, cls = '') {
+  const ranked = rows.filter(r => isNum(value(r.s))).sort((a, b) => dir * (value(a.s) - value(b.s)));
+  const top = Math.max(0, ...ranked.map(r => value(r.s))), names = list => esc(list.map(r => shortName(r.m)[0]).join(', '));
+  const out = rows.filter(r => !isNum(value(r.s))), few = all.filter(r => !rows.includes(r));
+  return `<div class="board"><h3>${title}</h3><p>${note}</p><ol>${ranked.map((r, i) => {
+    const [name, detail] = shortName(r.m), off = !isOnline(r.m);
+    return `<li><button type="button" class="rank${off ? ' off' : ''}" data-id="${esc(r.m.id)}" title="${esc(nameOf(r.m))}">
+      <span class="rank-top"><span class="rank-n">${i + 1}</span><span class="rank-name">${esc(name)}${off || detail ? ` <small>${[off ? 'offline' : '', esc(detail)].filter(Boolean).join(' · ')}</small>` : ''}</span><span class="rank-v">${show(value(r.s))}</span></span>
+      <span class="rank-bar ${cls}"><i style="width:${(100 * value(r.s) / top).toFixed(1)}%"></i></span></button></li>`;
+  }).join('')}</ol>${out.length ? `<p class="left-out">Not measured: ${names(out)}</p>` : ''}${few.length ? `<p class="left-out">Under ${num(MIN_RANKED, 0)} tokens: ${names(few)}</p>` : ''}</div>`;
+}
+document.getElementById('boards').addEventListener('click', e => { const b = e.target.closest('.rank'); if (b) openModel(b.dataset.id, b); });
 
 const modelsEl = document.getElementById('models');
 modelsEl.addEventListener('click', e => { const c = e.target.closest('.card'); if (c) openModel(c.dataset.id, c); });
