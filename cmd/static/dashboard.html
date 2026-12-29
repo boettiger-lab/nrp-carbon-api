@@ -3,617 +3,884 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>NRP Carbon Dashboard</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+<title>NRP LLM carbon</title>
+<!--
+  Layout, card and drill-down design adapted from the NRP LLM status page,
+  src/pages/llm-status.astro in https://github.com/djw8605/nrp-site
+  (https://nrp.ai/llm-status/). Adapted from it here: the status-dot,
+  stat-box and uptime-bar styles, the card -> overlay drill-down with its
+  range buttons, the Chart.js time-axis options, the health badge and the
+  "time ago" helper. That repository is distributed under this licence:
+
+  MIT License
+
+  Copyright (c) 2023 onWidget
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+-->
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
 <style>
   :root {
-    --bg:#0f1117; --surface:#1a1d27; --border:#2a2d3a;
-    --text:#e2e8f0; --muted:#64748b;
-    --green:#22c55e; --yellow:#eab308; --orange:#f97316; --red:#ef4444;
-    --blue:#3b82f6; --accent:#6366f1;
+    color-scheme: light;
+    --page:#f9f9f7; --surface:#ffffff; --sunk:rgba(11,11,11,.035); --ink:#0b0b0b; --ink-2:#52514e; --muted:#76746e;
+    --grid:#e6e5df; --axis:#c3c2b7; --border:rgba(11,11,11,0.10); --border-2:rgba(11,11,11,0.18);
+    --accent:#2a78d6; --accent-wash:rgba(42,120,214,.09);
+    --good:#16a34a; --good-wash:rgba(22,163,74,.10);
+    --warn:#a16207; --warn-dot:#eab308; --warn-wash:rgba(234,179,8,.14);
+    --bad:#c62828; --bad-wash:rgba(198,40,40,.09);
+    --idle:#2a78d6;
+    /* availability strip: ordinal blue ramp, "not serving" is the gridline */
+    --strip-0:#e1e0d9; --strip-1:#86b6ef; --strip-2:#1c5cab;
+    /* chart lines */
+    --c1:#257de0; --c2:#f47230; --c3:#00b894; --c4:#f2a600; --clean:#cce3fd; --coal:#0e3d7e;
+    --shadow:0 4px 14px rgba(0,0,0,.08);
+    --backdrop:rgba(20,20,18,.45);
   }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --page:#0d0d0d; --surface:#181817; --sunk:rgba(255,255,255,.05); --ink:#ffffff; --ink-2:#c3c2b7; --muted:#97958e;
+      --grid:#2c2c2a; --axis:#383835; --border:rgba(255,255,255,0.10); --border-2:rgba(255,255,255,0.20);
+      --accent:#5598e7; --accent-wash:rgba(85,152,231,.14);
+      --good:#4ade80; --good-wash:rgba(74,222,128,.12);
+      --warn:#facc15; --warn-dot:#facc15; --warn-wash:rgba(250,204,21,.12);
+      --bad:#f87171; --bad-wash:rgba(248,113,113,.12);
+      --idle:#5598e7;
+      --strip-0:#2c2c2a; --strip-1:#184f95; --strip-2:#5598e7;
+      --c1:#338ced; --c2:#e76624; --c3:#00a888; --c4:#d28e05; --clean:#17304f; --coal:#84b9f3;
+      --shadow:0 4px 14px rgba(0,0,0,.45);
+      --backdrop:rgba(0,0,0,.6);
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --page:#0d0d0d; --surface:#181817; --sunk:rgba(255,255,255,.05); --ink:#ffffff; --ink-2:#c3c2b7; --muted:#97958e;
+    --grid:#2c2c2a; --axis:#383835; --border:rgba(255,255,255,0.10); --border-2:rgba(255,255,255,0.20);
+    --accent:#5598e7; --accent-wash:rgba(85,152,231,.14);
+    --good:#4ade80; --good-wash:rgba(74,222,128,.12);
+    --warn:#facc15; --warn-dot:#facc15; --warn-wash:rgba(250,204,21,.12);
+    --bad:#f87171; --bad-wash:rgba(248,113,113,.12);
+    --idle:#5598e7;
+    --strip-0:#2c2c2a; --strip-1:#184f95; --strip-2:#5598e7;
+    --c1:#338ced; --c2:#e76624; --c3:#00a888; --c4:#d28e05; --clean:#17304f; --coal:#84b9f3;
+    --shadow:0 4px 14px rgba(0,0,0,.45);
+    --backdrop:rgba(0,0,0,.6);
+  }
+
   *{box-sizing:border-box;margin:0;padding:0;}
-  body{background:var(--bg);color:var(--text);font-family:system-ui,sans-serif;min-height:100vh;}
+  html{-webkit-text-size-adjust:100%;}
+  body{background:var(--page);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;min-height:100vh;line-height:1.4;overflow-x:hidden;}
+  body.modal-open{overflow:hidden;}
+  a{color:inherit;}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em;}
+  button{font:inherit;color:inherit;}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px;}
 
-  header{padding:1.1rem 2rem;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;}
-  header h1{font-size:1.05rem;font-weight:600;letter-spacing:.02em;white-space:nowrap;}
-  header h1 span{color:var(--accent);}
-  .header-right{display:flex;align-items:center;gap:1rem;}
-  #status{font-size:.75rem;color:var(--muted);}
-  #status.ok::before{content:"● ";color:var(--green);}
-  #status.err::before{content:"● ";color:var(--red);}
-  header a.method-link{font-size:.75rem;color:var(--muted);text-decoration:none;border:1px solid var(--border);border-radius:4px;padding:.25rem .6rem;}
-  header a.method-link:hover{color:var(--text);border-color:var(--muted);}
+  .wrap{max-width:1200px;margin:0 auto;padding:0 16px;}
 
-  main{padding:1.5rem 2rem;max-width:1400px;margin:0 auto;}
+  /* ---- header ---- */
+  header{padding:2rem 0 1.25rem;text-align:center;}
+  header h1{font-size:1.6rem;font-weight:700;letter-spacing:-.01em;}
+  header .lede{color:var(--ink-2);font-size:.9rem;margin:.35rem auto .9rem;max-width:44rem;}
+  .nav{display:flex;justify-content:center;gap:.5rem;flex-wrap:wrap;margin-top:.9rem;}
+  .link-btn{font-size:.75rem;color:var(--ink-2);text-decoration:none;border:1px solid var(--border);border-radius:6px;padding:.3rem .65rem;background:transparent;cursor:pointer;}
+  .link-btn:hover{color:var(--ink);border-color:var(--border-2);}
 
-  .summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.85rem;margin-bottom:1.75rem;}
-  .stat{background:var(--surface);border:1px solid var(--border);border-radius:.75rem;padding:.9rem 1.1rem;}
-  .stat-label{font-size:.67rem;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin-bottom:.35rem;}
-  .stat-value{font-size:1.5rem;font-weight:700;line-height:1;}
-  .stat-unit{font-size:.7rem;color:var(--muted);margin-top:.2rem;}
+  .health{display:inline-flex;align-items:center;gap:.5rem;font-size:.85rem;font-weight:500;padding:.3rem .8rem;border-radius:999px;background:var(--sunk);color:var(--ink-2);}
+  .health .hdot{width:8px;height:8px;border-radius:50%;background:var(--muted);animation:pulse 2s infinite;}
+  .health.ok{background:var(--good-wash);color:var(--good);} .health.ok .hdot{background:var(--good);animation:none;}
+  .health.warn{background:var(--warn-wash);color:var(--warn);} .health.warn .hdot{background:var(--warn-dot);animation:none;}
+  .health.bad{background:var(--bad-wash);color:var(--bad);} .health.bad .hdot{background:var(--bad);}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
+  @media (prefers-reduced-motion: reduce){*{animation:none!important;}}
 
-  .section-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:.85rem;flex-wrap:wrap;gap:.5rem;}
-  .section-head h2{font-size:.78rem;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;}
+  .error{display:none;margin:0 0 1.25rem;padding:.8rem 1rem;border:1px solid var(--bad);border-radius:10px;background:var(--bad-wash);color:var(--bad);font-size:.85rem;text-align:center;}
+  .error.show{display:block;}
 
-  .range-tabs{display:flex;gap:.35rem;}
-  .range-tab{font-size:.72rem;padding:.25rem .65rem;border-radius:4px;border:1px solid var(--border);background:transparent;color:var(--muted);cursor:pointer;transition:all .15s;}
-  .range-tab:hover{color:var(--text);border-color:var(--muted);}
-  .range-tab.active{background:var(--accent);border-color:var(--accent);color:#fff;}
+  /* ---- controls + cluster summary ---- */
+  .controls{display:flex;gap:.6rem 1rem;align-items:center;flex-wrap:wrap;margin-bottom:.9rem;}
+  .controls-label{font-size:.75rem;color:var(--muted);margin-right:.4rem;}
+  .controls-note{font-size:.75rem;color:var(--muted);flex:1 1 240px;}
+  .seg{display:inline-flex;border:1px solid var(--border);border-radius:8px;padding:2px;background:var(--surface);}
+  .seg button{font-size:.8rem;border:0;background:transparent;color:var(--ink-2);padding:.3rem .75rem;border-radius:6px;cursor:pointer;}
+  .seg button[aria-pressed="true"]{background:var(--accent);color:#fff;font-weight:600;}
 
-  .chart-wrap{background:var(--surface);border:1px solid var(--border);border-radius:.75rem;padding:1.2rem;margin-bottom:1.75rem;}
-  .chart-wrap canvas{max-height:240px;}
+  .summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:.6rem;margin-bottom:2rem;}
+  .tile{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:.7rem .9rem;min-width:0;}
+  .tile-label{font-size:.72rem;color:var(--ink-2);}
+  .tile-value{font-size:1.35rem;font-weight:650;line-height:1.2;font-variant-numeric:tabular-nums;}
+  .tile-unit{font-size:.7rem;color:var(--muted);}
 
-.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:.9rem;}
-  .card{background:var(--surface);border:1px solid var(--border);border-radius:.75rem;padding:1.1rem;border-left:3px solid var(--border);}
-  .card.ratio-great{border-left-color:var(--green);}   /* < 50% of commercial */
-  .card.ratio-good {border-left-color:#86efac;}         /* 50–80% of commercial */
-  .card.ratio-warn {border-left-color:var(--orange);}   /* 80–100%: at commercial level */
-  .card.ratio-bad  {border-left-color:var(--red);}      /* > 100%: worse than commercial */
-  .card.ratio-idle {border-left-color:var(--border);}   /* no token data (idle) */
-  .card-header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:.65rem;}
-  .model-name{font-size:.83rem;font-weight:600;line-height:1.3;word-break:break-all;}
-  .model-name.unknown{color:var(--muted);font-style:italic;}
-  .badge{font-size:.63rem;padding:.18rem .45rem;border-radius:999px;white-space:nowrap;margin-left:.4rem;flex-shrink:0;font-weight:600;}
-  .badge-active{background:rgba(34,197,94,.15);color:var(--green);}
-  .badge-idle  {background:rgba(100,116,139,.15);color:var(--muted);}
-  .card-meta{font-size:.7rem;color:var(--muted);margin-bottom:.85rem;}
-  .card-meta span+span::before{content:" · ";}
-  .metrics{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;}
-  .metric{background:rgba(255,255,255,.03);border-radius:.45rem;padding:.55rem .7rem;}
-  .metric-label{font-size:.62rem;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:.15rem;}
-  .metric-value{font-size:1rem;font-weight:700;}
-  .metric-unit{font-size:.62rem;color:var(--muted);}
-  .metric-value.green {color:var(--green);}
-  .metric-value.yellow{color:var(--yellow);}
-  .metric-value.orange{color:var(--orange);}
-  .metric-value.red   {color:var(--red);}
-  /* Grid intensity bar */
-  .grid-intensity{margin-top:.65rem;padding-top:.65rem;border-top:1px solid var(--border);}
-  .grid-intensity-header{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:.4rem;font-size:.68rem;}
-  .grid-location{color:var(--muted);}
-  .grid-value{font-weight:600;font-size:.72rem;}
-  .grid-track{position:relative;height:8px;background:rgba(255,255,255,.06);border-radius:4px;overflow:visible;margin-bottom:.3rem;}
-  body.light .grid-track{background:rgba(0,0,0,.07);}
-  /* gradient fill behind the track: clean green → coal red */
-  .grid-track-fill{position:absolute;inset:0;border-radius:4px;
-    background:linear-gradient(to right,#22c55e 0%,#eab308 35%,#f97316 60%,#ef4444 100%);
-    opacity:.18;}
-  body.light .grid-track-fill{opacity:.25;}
-  /* node marker */
-  .grid-marker{position:absolute;top:-3px;width:3px;height:14px;border-radius:2px;transform:translateX(-50%);}
-  /* US average reference tick */
-  .grid-avg-tick{position:absolute;top:-4px;width:1px;height:16px;background:var(--muted);opacity:.5;transform:translateX(-50%);}
-  .grid-legend{display:flex;justify-content:space-between;font-size:.6rem;color:var(--muted);}
+  /* ---- sections ---- */
+  .section{margin-bottom:2rem;}
+  .section-head{display:flex;align-items:center;gap:.5rem;margin-bottom:.8rem;width:100%;text-align:left;background:none;border:0;padding:0;}
+  button.section-head{cursor:pointer;}
+  .section-head h2{font-size:1.1rem;font-weight:650;}
+  .section-head .count{font-size:.85rem;color:var(--muted);}
+  .section-head .sdot{width:10px;height:10px;}
+  .section-head .chev{font-size:.7rem;color:var(--muted);transition:transform .15s;}
+  .section-head[aria-expanded="true"] .chev{transform:rotate(180deg);}
+  .section-note{font-size:.75rem;color:var(--muted);margin:-.4rem 0 .8rem;}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,500px),1fr));gap:1rem;}
+  .grid[hidden]{display:none;}
+  .empty{font-size:.85rem;color:var(--muted);padding:.5rem 0;}
 
-  /* CO₂/token comparison bar embedded in card */
-  .token-cmp{margin-top:.65rem;padding-top:.65rem;border-top:1px solid var(--border);}
-  .token-cmp-label{font-size:.62rem;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-bottom:.45rem;}
-  .token-cmp-track{position:relative;height:18px;background:rgba(255,255,255,.04);border-radius:3px;overflow:visible;}
-  /* shaded band for commercial estimate range */
-  .token-cmp-band{position:absolute;top:0;height:100%;background:rgba(99,102,241,.15);border-radius:3px;}
-  /* NRP measured bar */
-  .token-cmp-bar{position:absolute;top:2px;height:14px;border-radius:2px;transition:width .4s;}
-  /* commercial midpoint tick */
-  .token-cmp-tick{position:absolute;top:-3px;width:2px;height:24px;background:#6366f1;border-radius:1px;}
-  .token-cmp-legend{display:flex;justify-content:space-between;margin-top:.35rem;font-size:.65rem;color:var(--muted);}
-  .token-cmp-ratio{font-size:.72rem;margin-top:.3rem;font-weight:600;}
-  .token-cmp-ratio.better{color:var(--green);}
-  .token-cmp-ratio.worse {color:var(--orange);}
+  /* ---- cards ---- */
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:1rem;min-width:0;cursor:pointer;transition:box-shadow .2s,border-color .2s;display:flex;flex-direction:column;gap:.7rem;}
+  .card:hover{box-shadow:var(--shadow);border-color:var(--border-2);}
+  .card.offline{background:var(--page);}
+  .card-top{display:flex;justify-content:space-between;align-items:flex-start;gap:.6rem;}
+  .card-title{font-size:.92rem;font-weight:600;line-height:1.3;overflow-wrap:anywhere;}
+  .card-hw{font-size:.75rem;color:var(--ink-2);margin-top:.15rem;}
 
-  .workload-note{font-size:.67rem;color:var(--muted);margin:.35rem 0 .7rem;padding:.4rem .75rem;background:rgba(99,102,241,.07);border:1px solid var(--border);border-left:2px solid var(--accent);border-radius:.4rem;}
-  footer{text-align:center;padding:2rem;font-size:.71rem;color:var(--muted);}
-  footer a{color:var(--muted);}
+  .status{display:inline-flex;align-items:center;gap:.35rem;font-size:.75rem;font-weight:600;white-space:nowrap;flex-shrink:0;}
+  .status.generating{color:var(--good);} .status.idle{color:var(--idle);} .status.offline{color:var(--muted);}
+  .sdot{display:inline-block;width:8px;height:8px;border-radius:50%;flex-shrink:0;}
+  .sdot.generating{background:var(--good);}
+  .status .sdot.generating{animation:pulse 2s infinite;}
+  .sdot.idle{background:var(--idle);}
+  .sdot.offline{background:transparent;border:1.5px solid var(--muted);}
 
-  /* Light mode overrides */
-  body.light {
-    --bg:#f8fafc; --surface:#ffffff; --border:#e2e8f0;
-    --text:#1e293b; --muted:#64748b;
+  .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.4rem;}
+  .stat{background:var(--sunk);border-radius:6px;padding:.4rem .5rem;min-width:0;}
+  .stat.carbon{background:var(--accent-wash);}
+  .stat-label{font-size:.68rem;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .stat-value{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.88rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;}
+  .stat-value small{font-size:.7rem;font-weight:400;color:var(--muted);}
+  .stat-value.na{color:var(--muted);font-weight:400;}
+  .stats-head{font-size:.7rem;color:var(--muted);margin-bottom:-.35rem;display:flex;justify-content:space-between;gap:.5rem;flex-wrap:wrap;}
+
+  .strip{display:flex;gap:1px;height:16px;align-items:stretch;}
+  .strip span{flex:1;border-radius:2px;background:var(--strip-0);min-width:1px;}
+  .strip span[data-s="1"]{background:var(--strip-1);}
+  .strip span[data-s="2"]{background:var(--strip-2);}
+  .strip span:hover{outline:1px solid var(--ink);}
+  .strip-axis{display:flex;justify-content:space-between;font-size:.66rem;color:var(--muted);margin-top:.15rem;}
+  .legend{display:flex;gap:.8rem;flex-wrap:wrap;font-size:.7rem;color:var(--ink-2);}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:.3rem;vertical-align:-1px;}
+  .card-foot{font-size:.72rem;color:var(--muted);display:flex;justify-content:space-between;gap:.5rem;flex-wrap:wrap;}
+
+  /* ---- cumulative chart ---- */
+  .panel{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:1rem;margin:1rem 0 2rem;}
+  .panel-head{display:flex;justify-content:space-between;align-items:baseline;gap:.5rem;flex-wrap:wrap;margin-bottom:.6rem;}
+  .panel-head h2{font-size:.95rem;font-weight:600;}
+  .panel-head p{font-size:.75rem;color:var(--muted);}
+  .chart-box{position:relative;height:220px;}
+  .ref-frames{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr));gap:.6rem;margin-top:1rem;}
+
+  /* ---- drill-down overlay ---- */
+  .overlay{position:fixed;inset:0;z-index:50;background:var(--backdrop);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);overflow-y:auto;display:flex;align-items:flex-start;justify-content:center;padding:3rem 16px;}
+  .overlay[hidden]{display:none;}
+  .sheet{background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:0 20px 50px rgba(0,0,0,.3);width:100%;max-width:960px;padding:1.25rem;min-width:0;}
+  .sheet-top{display:flex;justify-content:space-between;align-items:center;gap:.5rem;margin-bottom:.9rem;}
+  .back{background:none;border:0;color:var(--ink-2);font-size:.85rem;cursor:pointer;padding:.2rem 0;}
+  .back:hover{color:var(--ink);}
+  .sheet h2{font-size:1.35rem;font-weight:700;line-height:1.25;overflow-wrap:anywhere;}
+  .sheet .desc{font-size:.85rem;color:var(--ink-2);margin:.35rem 0 0;}
+  .sheet .meta{font-size:.78rem;color:var(--muted);margin:.35rem 0 1rem;overflow-wrap:anywhere;}
+  .sheet .stats{grid-template-columns:repeat(auto-fill,minmax(min(100%,135px),1fr));margin-bottom:.9rem;}
+  .sheet .stats-head{margin:0 0 .4rem;font-size:.75rem;}
+  .sheet .stat-value{white-space:normal;overflow-wrap:anywhere;}
+  .frontier{font-size:.78rem;color:var(--ink-2);margin:-.4rem 0 1rem;}
+  .range{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;margin:1.25rem 0 .9rem;}
+  .range > span{font-size:.8rem;color:var(--muted);}
+  .charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.8rem;}
+  .chart{background:var(--sunk);border-radius:8px;padding:.75rem;min-width:0;}
+  .chart.wide{grid-column:1/-1;}
+  .chart h3{font-size:.8rem;font-weight:600;margin-bottom:.4rem;}
+  .chart h3 small{font-weight:400;color:var(--muted);}
+  .chart .chart-box{height:180px;}
+  .chart.wide .chart-box{height:220px;}
+  .nodata{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:.8rem;color:var(--muted);}
+  .nodata[hidden]{display:none;}
+  .series-note{font-size:.72rem;color:var(--muted);margin-top:.8rem;}
+  @media (max-width:640px){
+    .charts{grid-template-columns:minmax(0,1fr);}
+    .overlay{padding:1rem 16px;}
+    .sheet{padding:1rem;}
+    header{padding-top:1.25rem;}
+    header h1{font-size:1.3rem;}
   }
-  body.light .metric{background:rgba(0,0,0,.03);}
-  body.light .token-cmp-track{background:rgba(0,0,0,.04);}
 
-  #theme-btn{font-size:.72rem;padding:.25rem .65rem;border-radius:4px;border:1px solid var(--border);background:transparent;color:var(--muted);cursor:pointer;transition:all .15s;}
-  #theme-btn:hover{color:var(--text);border-color:var(--muted);}
+  footer{text-align:center;padding:1rem 16px 2rem;font-size:.72rem;color:var(--muted);border-top:1px solid var(--border);}
+
+  /* ---- one row per site and hardware ---- */
+  .sites{width:100%;border-collapse:collapse;font-size:.78rem;font-variant-numeric:tabular-nums;}
+  .sites th{font-weight:400;font-size:.68rem;color:var(--ink-2);text-align:left;padding:0 .5rem .25rem 0;vertical-align:bottom;}
+  .sites td{padding:.4rem .5rem .4rem 0;border-top:1px solid var(--grid);vertical-align:top;}
+  .sites td:last-child,.sites th:last-child{padding-right:0;}
+  .sites .num{text-align:right;white-space:nowrap;}
+  .sites .where{font-weight:600;line-height:1.3;} .sites .hw{color:var(--ink-2);font-size:.72rem;line-height:1.3;}
+  .sites tr.off .where,.sites tr.off td{color:var(--muted);}
+  .sites .low{font-weight:700;} .sites .unmetered{color:var(--muted);font-size:.7rem;}
+  .key{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;background:var(--ink);color:var(--surface);font-size:.62rem;font-weight:700;margin-right:.35rem;flex-shrink:0;}
+  .bar{height:8px;margin-top:.25rem;background:var(--sunk);border-radius:0 4px 4px 0;}
+  .bar i{display:block;height:100%;min-width:2px;border-radius:0 4px 4px 0;background:var(--c1);}
+  .bar.co2 i{background:var(--c2);}
+  .takeaway{font-size:.78rem;line-height:1.45;color:var(--ink);background:var(--accent-wash);border-radius:6px;padding:.5rem .6rem;}
+  .takeaway p+p{margin-top:.35rem;} .takeaway small{color:var(--ink-2);}
+  .sites td.num+td,.sites th.num+th{padding-left:.3rem;}
+  .scroll{overflow-x:auto;} .sites.full{min-width:760px;}
+  @media (max-width:560px){.sites:not(.full) .opt{display:none;}}
+
+  /* ---- grid profile: every site of a model on one clean-to-coal scale ---- */
+  .profile{padding-top:18px;}
+  .track{position:relative;height:8px;border-radius:4px;background:linear-gradient(90deg,var(--clean),var(--coal));}
+  .track .avg{position:absolute;top:-3px;width:2px;height:14px;background:var(--ink-2);transform:translateX(-1px);}
+  .track .mark{position:absolute;top:-20px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;white-space:nowrap;}
+  .track .mark .key{margin:0 1px;} .track .mark::after{content:"";width:2px;height:12px;background:var(--ink);}
+  .track .mark span{display:flex;}
+  .profile-axis{position:relative;height:1rem;font-size:.66rem;color:var(--muted);margin-top:.25rem;}
+  .profile-axis span{position:absolute;white-space:nowrap;}
 </style>
 </head>
 <body>
-<header>
-  <h1>NRP <span>Carbon</span> Dashboard</h1>
-  <div class="header-right">
-    <a class="method-link" href="/methodology">Methodology</a>
-    <a class="method-link" href="https://nrp.ai/llm-status/" target="_blank">LLM Status</a>
-    <a class="method-link" href="https://github.com/boettiger-lab/nrp-carbon-api" target="_blank">GitHub</a>
-    <button id="theme-btn" onclick="toggleTheme()">Light</button>
-    <span id="status">loading…</span>
-  </div>
-</header>
+<div class="wrap">
+  <header>
+    <h1>NRP LLM carbon &amp; performance</h1>
+    <p class="lede">Energy, CO₂ and speed of the language models served on the National Research Platform, by where and on what hardware each one runs.</p>
+    <div class="health" id="health" role="status"><span class="hdot" aria-hidden="true"></span><span id="health-text">Connecting…</span></div>
+    <nav class="nav">
+      <a class="link-btn" href="/methodology">Methodology</a>
+      <a class="link-btn" href="https://nrp.ai/llm-status/" target="_blank" rel="noopener">LLM Status</a>
+      <a class="link-btn" href="https://github.com/boettiger-lab/nrp-carbon-api" target="_blank" rel="noopener">GitHub</a>
+      <button class="link-btn" id="theme-btn" type="button" aria-label="Toggle colour theme">Theme: auto</button>
+    </nav>
+  </header>
 
-<main>
+  <div class="error" id="error" role="alert"></div>
+
+  <div class="controls">
+    <div><span class="controls-label" id="win-label">Window</span><div class="seg" id="win-seg" role="group" aria-labelledby="win-label"></div></div>
+    <div><span class="controls-label" id="per-label">Per-token figures count</span><div class="seg" id="per-seg" role="group" aria-labelledby="per-label">
+      <button type="button" data-per="all">All tokens</button><button type="button" data-per="new">Uncached tokens</button></div></div>
+    <p class="controls-note" id="controls-note"></p>
+  </div>
+
   <div class="summary" id="summary"></div>
+  <div id="models"><p class="empty">Loading…</p></div>
 
-  <div class="chart-wrap">
-    <div class="section-head">
-      <h2>Cluster CO₂ emissions over time</h2>
-      <div class="range-tabs" id="time-range-tabs">
-        <button class="range-tab" data-range="24h">24 h</button>
-        <button class="range-tab active" data-range="7d">7 d</button>
-        <button class="range-tab" data-range="30d">30 d</button>
-      </div>
-    </div>
-    <canvas id="lineChart"></canvas>
-  </div>
+  <section class="panel" aria-labelledby="all-title">
+    <div class="panel-head"><h2 id="all-title">Energy and CO₂ per token by model and site</h2><p id="all-note"></p></div>
+    <div class="scroll" id="all"></div>
+  </section>
 
-  <div class="chart-wrap">
-    <div class="section-head">
-      <h2 id="bar-title">CO₂ per token by model</h2>
-      <div class="range-tabs" id="bar-mode-tabs">
-        <button class="range-tab active" data-mode="co2">CO₂ / token</button>
-        <button class="range-tab" data-mode="joules">J / token</button>
-      </div>
-    </div>
-    <div class="workload-note" id="bar-note">Green bars: NRP measured CO₂/token. Green ◆: current 5-min rate. Red ✕: what a commercial frontier model (~1.5T MoE on 24× H100) would emit on the <em>same grid</em>. <a href="/methodology" style="color:var(--accent)">Methodology</a></div>
-    <canvas id="barChart"></canvas>
-  </div>
+  <section class="panel" aria-labelledby="cum-title">
+    <div class="panel-head"><h2 id="cum-title">Cumulative LLM CO₂</h2><p id="cum-total"></p></div>
+    <div class="chart-box"><canvas id="cum-chart" aria-label="Cumulative CO2 emitted by LLM serving over the selected window"></canvas></div>
+    <div class="ref-frames" id="ref-frames"></div>
+  </section>
+</div>
 
-  <div class="section-head" style="margin-top:1.75rem">
-    <h2>Models</h2>
+<div class="overlay" id="overlay" hidden>
+  <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="sheet-top"><button class="back" id="back" type="button">← Back</button><span id="sheet-status"></span></div>
+    <div id="sheet-head"></div>
+    <div class="range"><span id="range-label">Time range</span><div class="seg" id="range-seg" role="group" aria-labelledby="range-label"></div></div>
+    <div class="charts" id="charts"></div>
+    <p class="series-note" id="series-note"></p>
   </div>
-  <div class="cards" id="cards"></div>
-</main>
+</div>
 
 <footer>
-  Data from <a href="https://prometheus.nrp-nautilus.io" target="_blank">NRP Prometheus</a> (DCGM GPU sensors) ·
-  Grid intensity: <a href="https://www.epa.gov/egrid" target="_blank">EPA eGRID 2022</a> ·
-  <a href="https://nrp.ai/llm-status/" target="_blank">NRP LLM Status</a> ·
-  <a href="/methodology">Methodology &amp; References</a> ·
-  <a href="https://github.com/boettiger-lab/nrp-carbon-api" target="_blank">Source on GitHub</a> ·
-  Refreshes every 30 s
+  Data from <a href="https://prometheus.nrp-nautilus.io" target="_blank" rel="noopener">NRP Prometheus</a> (vLLM metrics and DCGM GPU power) ·
+  grid intensity: <a href="https://www.epa.gov/egrid" target="_blank" rel="noopener">EPA eGRID2023</a> ·
+  <a href="/methodology">Methodology &amp; references</a> · refreshes every minute ·
+  layout after the <a href="https://nrp.ai/llm-status/" target="_blank" rel="noopener">NRP LLM status page</a>
 </footer>
 
 <script>
-// Escape text that comes from Prometheus labels before it goes into innerHTML.
-const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const API    = '/api/v1/carbon';
-const TS_API = '/api/v1/carbon/timeseries';
-let barChart  = null;
-let lineChart = null;
-let currentRange = '7d';
-let barMode = 'co2';
-let lastData = null;
+const RANGES = ['24h', '7d'];
 
-function chartColors() {
-  const light = document.body.classList.contains('light');
-  return {
-    grid:   light ? '#e2e8f0' : '#2a2d3a',
-    tick:   light ? '#64748b' : '#64748b',
-    legend: light ? '#334155' : '#94a3b8',
-  };
+// ---- persisted view state (URL hash wins, then localStorage) --------------
+function store(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+function recall(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+const hash0 = new URLSearchParams(location.hash.slice(1));
+let win = hash0.get('window') || recall('nrpcarbon.window') || '24h';
+if (!RANGES.includes(win)) win = '24h';
+let per = hash0.get('tokens') === 'uncached' ? 'new' : 'all';
+let openId = hash0.get('model') || null;
+let range = '24h';
+let data = null, cumChart = null, offlineOpen = false;
+let charts = {}, lastFocus = null, sheetTimer = null, seriesSeq = 0;
+function writeHash() {
+  const h = new URLSearchParams();
+  h.set('window', win);
+  if (per === 'new') h.set('tokens', 'uncached');
+  if (openId) h.set('model', openId);
+  history.replaceState(null, '', '#' + h.toString());
 }
 
-function applyChartTheme() {
-  const c = chartColors();
-  [barChart, lineChart].forEach(ch => {
-    if (!ch) return;
-    Object.values(ch.options.scales).forEach(s => {
-      if (s.grid)  s.grid.color   = c.grid;
-      if (s.ticks) s.ticks.color  = c.tick;
-      if (s.title) s.title.color  = c.tick;
-    });
-    if (ch.options.plugins.legend?.labels) ch.options.plugins.legend.labels.color = c.legend;
-    if (ch.options.plugins.title) ch.options.plugins.title.color = c.tick;
-    ch.update('none');
-  });
+// ---- theme: auto -> light -> dark ----------------------------------------
+const themeBtn = document.getElementById('theme-btn');
+function applyTheme(t) {
+  if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+  else delete document.documentElement.dataset.theme;
+  themeBtn.textContent = 'Theme: ' + (t || 'auto');
+  restyleCharts();
 }
+let theme = recall('nrpcarbon.theme') || '';
+themeBtn.addEventListener('click', () => {
+  theme = theme === '' ? 'light' : theme === 'light' ? 'dark' : '';
+  store('nrpcarbon.theme', theme);
+  applyTheme(theme);
+});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', restyleCharts);
 
-function toggleTheme() {
-  const isLight = document.body.classList.toggle('light');
-  localStorage.setItem('theme', isLight ? 'light' : 'dark');
-  document.getElementById('theme-btn').textContent = isLight ? 'Dark' : 'Light';
-  applyChartTheme();
+// ---- formatting ------------------------------------------------------------
+const NA = '—';
+const isNum = v => typeof v === 'number' && isFinite(v);
+function num(v, d = 1) { return isNum(v) ? v.toLocaleString(undefined, {minimumFractionDigits: d, maximumFractionDigits: d}) : NA; }
+function compact(v) {
+  if (!isNum(v)) return NA;
+  const a = Math.abs(v);
+  if (a >= 1e9) return (v / 1e9).toFixed(a >= 1e10 ? 0 : 1) + 'B';
+  if (a >= 1e6) return (v / 1e6).toFixed(a >= 1e7 ? 0 : 1) + 'M';
+  if (a >= 1e4) return (v / 1e3).toFixed(0) + 'K';
+  if (a >= 1e3) return (v / 1e3).toFixed(1) + 'K';
+  return Math.round(v).toString();
 }
-
-function initTheme() {
-  if (localStorage.getItem('theme') === 'light') {
-    document.body.classList.add('light');
-    document.getElementById('theme-btn').textContent = 'Dark';
-  }
+function secs(v) {
+  if (!isNum(v)) return NA;
+  if (v < 1) return Math.round(v * 1000) + ' ms';
+  if (v < 60) return v.toFixed(v < 10 ? 2 : 1) + ' s';
+  return (v / 60).toFixed(1) + ' min';
 }
-initTheme();
-
-// Commercial frontier model: physics-based power estimate for apples-to-apples comparison.
-// For each NRP model we ask: "What would a commercial frontier cluster draw to serve the same tokens?"
-// This includes the hosting floor (idle power to keep model in memory) + marginal per-token energy.
-//
-// Spec: ~1.5T MoE, ~300B active params, FP8 inference.
-// Hardware: 24× H100-80GB minimum (1.5 TB weights + KV cache + activations → need ≥1.92 TB HBM).
-//
-// Prefill (compute-bound): 2×300B = 600 GFLOPS/token. 24× H100 at 60% util = 14,200 TFLOPS.
-//   Throughput: ~23,700 tok/s. Marginal power above idle: (700−225)×24 = 11,400 W.
-//   → ~0.5 J/input-token marginal.
-//
-// Decode (memory-bandwidth-bound): must load 300 GB active weights per step.
-//   24× H100 at 3.35 TB/s = 80.4 TB/s → 270 tok/s per sequence.
-//   At low batch (B≈1–4, matching typical NRP traffic): ~100–150 W above idle per GPU.
-//   → ~6 J/output-token marginal.
-//
-// Sources: H100 specs (NVIDIA), transformer FLOPs scaling, Delavande et al. (2025).
-const FRONTIER = {
-  label: 'Commercial frontier',
-  desc: '~1.5T MoE, ~300B active · 24× H100-80GB',
-  numGPUs: 24,
-  idleWattsPerGPU: 225,
-  prefillJPerToken: 0.5,
-  decodeJPerToken: 6.0,
-};
-const FRONTIER_IDLE_W = FRONTIER.numGPUs * FRONTIER.idleWattsPerGPU; // 5400 W
-
-function frontierWatts(promptTokPerSec, genTokPerSec) {
-  return FRONTIER_IDLE_W
-       + promptTokPerSec * FRONTIER.prefillJPerToken
-       + genTokPerSec    * FRONTIER.decodeJPerToken;
+function pct(v) { return isNum(v) ? v.toFixed(v >= 99.95 || v === 0 ? 0 : 1) + '%' : NA; }
+function grams(g) {
+  if (!isNum(g)) return NA;
+  return g >= 1000 ? (g / 1000).toFixed(2) + ' kg' : g.toFixed(g < 10 ? 2 : 1) + ' g';
 }
-
-// Card border: energy ratio (NRP / Commercial frontier equivalent).
-// Uses 24h averages to match the CO₂/token bar chart window; falls back to
-// instantaneous 5-min values for pods that don't yet have 24h history.
-function energyRatioClass(m) {
-  const nrpW = m.power_watts_avg_24h || m.power_watts;
-  if (nrpW < 1) return 'ratio-idle';
-  const prompt = m.prompt_tokens_per_sec_avg_24h ?? m.prompt_tokens_per_sec ?? 0;
-  const gen = m.generation_tokens_per_sec_avg_24h ?? m.generation_tokens_per_sec ?? 0;
-  const fw = frontierWatts(prompt, gen);
-  const r = nrpW / fw;
-  if (r < 0.15) return 'ratio-great';
-  if (r < 0.35) return 'ratio-good';
-  if (r < 0.70) return 'ratio-warn';
-  return 'ratio-bad';
+function energy(kwh) {
+  if (!isNum(kwh)) return NA;
+  return kwh >= 1 ? kwh.toFixed(2) + ' kWh' : Math.round(kwh * 1000) + ' Wh';
 }
-function intensityColor(kg){ return kg<=.25?'#22c55e':kg<=.40?'#eab308':kg<=.55?'#f97316':'#ef4444'; }
-
-// Human-readable location from hostname + intensity value.
-// Returns e.g. "SDSC · California (CAMX)" or "US average (fallback)"
-const LOCATION_PATTERNS = [
-  [/\.sdsc\./,     'SDSC · California',      'CAMX'],
-  [/\.csus\./,     'Cal State Sacramento',   'CAMX'],
-  [/\.humboldt\./,'Cal Poly Humboldt',       'CAMX'],
-  [/\.caltech\./,  'Caltech',                'CAMX'],
-  [/\.ucsd\./,     'UCSD',                   'CAMX'],
-  [/\.ucla\./,     'UCLA',                   'CAMX'],
-  [/\.ucsb\./,     'UCSB',                   'CAMX'],
-  [/csumb\./,      'Cal State Monterey Bay', 'CAMX'],
-  [/\.unl\./,      'UNL · Nebraska',         'MROW'],
-  [/\.nyu\./,      'NYU · New York',         'NYUP'],
-  [/\.utexas\./,   'UT Austin',              'ERCO'],
-  [/\.tacc\./,     'TACC · Texas',           'ERCO'],
-  [/\.hawaii\./,   'Univ. Hawaii',           'HIOA'],
-  [/\.clemson\./,  'Clemson',                'SRSO'],
-  [/\.ksu\./,      'K-State · Kansas',       'SPSO'],
-  [/\.kreonet\./,  'KREONET · Korea',        '—'],
-];
-function locationLabel(hostname) {
-  if (!hostname) return 'Unknown location';
-  const h = hostname.toLowerCase();
-  for (const [re, inst, region] of LOCATION_PATTERNS) {
-    if (re.test(h)) return `${inst} · <a href="/methodology" style="color:inherit;text-decoration:none">${region}</a>`;
-  }
-  return 'Unknown · US avg (fallback)';
+// After timeAgo() in nrp-site's llm-status.astro.
+function timeAgo(iso) {
+  if (!iso) return NA;
+  const mins = Math.floor((Date.now() - new Date(iso).getTime()) / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return mins + 'm ago';
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return hrs + 'h ago';
+  return Math.floor(hrs / 24) + 'd ago';
 }
-function co2Color(gph){ return gph<100?'green':gph<300?'yellow':gph<600?'orange':'red'; }
-function fmt(n,d=1){ return (n==null||isNaN(n))?'—':n.toFixed(d); }
-function shortModel(name){ if(!name)return null; const p=name.split('/'); return p[p.length-1]; }
-
-const BAR_NOTES = {
-  co2: 'CO₂ per token (24h avg). Green ◆: current 5-min rate. Bar color: <span style="color:var(--green)">green</span> = low carbon per token, <span style="color:var(--red)">red</span> = high — reflects both energy efficiency and grid carbon intensity at the model\'s location. <a href="/methodology" style="color:var(--accent)">Methodology</a>',
-  joules: 'Energy per token (J/token = watts ÷ tokens/sec), independent of grid location. Bar color: <span style="color:var(--green)">green</span> = efficient (high utilization, good tok/s per watt), <span style="color:var(--red)">red</span> = poor utilization (GPUs drawing power but producing few tokens). <a href="/methodology" style="color:var(--accent)">Methodology</a>',
-};
-const BAR_TITLES = { co2: 'CO₂ per token by model', joules: 'Energy efficiency by model (J/token)' };
-
-function renderBarChart(models) {
-  if (barChart) { barChart.destroy(); barChart = null; }
-  document.getElementById('bar-title').textContent = BAR_TITLES[barMode];
-  document.getElementById('bar-note').innerHTML = BAR_NOTES[barMode];
-
-  const cc0 = chartColors();
-
-  if (barMode === 'co2') {
-    const bm = models.filter(m => m.co2_mg_per_token_avg_24h > 0 || m.co2_mg_per_token > 0).slice().sort((a,b) => {
-      return (a.co2_mg_per_token_avg_24h || a.co2_mg_per_token || 0) - (b.co2_mg_per_token_avg_24h || b.co2_mg_per_token || 0);
-    });
-    const labels = bm.map(m => shortModel(m.model_name) || m.container);
-    const avg24h = bm.map(m => m.co2_mg_per_token_avg_24h || m.co2_mg_per_token || 0);
-    const current = bm.map(m => m.co2_mg_per_token || null);
-    const maxCo2 = Math.max(...avg24h, 0.001);
-    const co2Colors = avg24h.map(v => {
-      const t = Math.min(v / maxCo2, 1);
-      if (t < 0.25) return 'rgba(34,197,94,0.8)';
-      if (t < 0.50) return 'rgba(134,239,172,0.8)';
-      if (t < 0.75) return 'rgba(249,115,22,0.7)';
-      return 'rgba(239,68,68,0.7)';
-    });
-    barChart = new Chart(document.getElementById('barChart'), {
-      type: 'bar',
-      data: { labels, datasets: [
-        { label:'CO₂/token 24h avg (mg)', data:avg24h, backgroundColor:co2Colors, borderRadius:4, order:2 },
-        { label:'CO₂/token current (mg)', data:current, type:'scatter', pointStyle:'rectRot', pointRadius:7, backgroundColor:'rgba(34,197,94,0.9)', borderColor:'#fff', borderWidth:1, order:1 },
-      ]},
-      options: {
-        responsive:true,
-        plugins: {
-          legend:{ display:true, labels:{ color:cc0.legend, font:{size:10}, boxWidth:12, usePointStyle:true } },
-          tooltip:{ callbacks:{ label: c => ` ${c.dataset.label}: ${c.parsed.y != null ? c.parsed.y.toFixed(3) : '—'} mg` } }
-        },
-        scales: {
-          x:{ ticks:{color:cc0.tick,font:{size:10}}, grid:{color:cc0.grid} },
-          y:{ ticks:{color:cc0.tick,font:{size:10}}, grid:{color:cc0.grid}, title:{display:true,text:'mg CO₂ / token',color:cc0.tick,font:{size:10}}, beginAtZero:true }
-        }
-      }
-    });
-  } else {
-    // J/token mode: power_watts / total_tokens_per_sec
-    const bm = models.filter(m => m.tokens_per_sec > 5).slice().sort((a,b) => {
-      return (a.power_watts / a.tokens_per_sec) - (b.power_watts / b.tokens_per_sec);
-    });
-    const labels = bm.map(m => shortModel(m.model_name) || m.container);
-    const jPerToken = bm.map(m => +(m.power_watts / m.tokens_per_sec).toFixed(3));
-    // Color by efficiency: lower J/token = greener
-    const maxJ = Math.max(...jPerToken, 1);
-    const colors = jPerToken.map(j => {
-      const t = Math.min(j / maxJ, 1);
-      if (t < 0.25) return 'rgba(34,197,94,0.8)';
-      if (t < 0.50) return 'rgba(134,239,172,0.8)';
-      if (t < 0.75) return 'rgba(249,115,22,0.7)';
-      return 'rgba(239,68,68,0.7)';
-    });
-    // GPU type annotation for context
-    const gpuLabels = bm.map(m => `${m.gpu_count}× ${m.gpu_hardware||'?'}`);
-    barChart = new Chart(document.getElementById('barChart'), {
-      type: 'bar',
-      data: { labels, datasets: [
-        { label:'J / token', data:jPerToken, backgroundColor:colors, borderRadius:4 },
-      ]},
-      options: {
-        responsive:true,
-        plugins: {
-          legend:{ display:false },
-          tooltip:{ callbacks:{
-            title: (items) => { const i=items[0].dataIndex; return `${labels[i]} (${gpuLabels[i]})`; },
-            label: c => ` ${c.parsed.y.toFixed(3)} J/token  ·  ${bm[c.dataIndex].power_watts.toFixed(0)} W  ·  ${bm[c.dataIndex].tokens_per_sec.toFixed(0)} tok/s`
-          }}
-        },
-        scales: {
-          x:{ ticks:{color:cc0.tick,font:{size:10}}, grid:{color:cc0.grid} },
-          y:{ ticks:{color:cc0.tick,font:{size:10}}, grid:{color:cc0.grid}, title:{display:true,text:'Joules / token',color:cc0.tick,font:{size:10}}, beginAtZero:true }
-        }
-      }
-    });
-  }
+function when(iso) {
+  return iso ? new Date(iso).toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'}) : NA;
 }
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+const winLabel = w => ({'3h': '3 h', '24h': '24 h', '7d': '7 d', '15d': '15 d'}[w] || w);
+const STATUS_LABEL = {generating: 'Generating', idle: 'Idle', offline: 'Offline'};
+const isOnline = m => m.status === 'generating' || m.status === 'idle';
+const nameOf = m => m.model_name.split('/').pop();
 
+// Commercial frontier estimate (see /methodology): hosting floor + marginal
+// per-token energy for a ~1.5T-param MoE on 24x H100.
+const FRONTIER = {idleW: 24 * 225, prefillJ: 0.5, decodeJ: 6.0};
+const frontierWatts = (p, g) => FRONTIER.idleW + p * FRONTIER.prefillJ + g * FRONTIER.decodeJ;
+
+// Everyday reference frames (sources in /methodology).
+const REF = {carGPerMile: 404, phoneChargeG: 8.22, fridgeW: 150, treeKgPerMonth: 1.75};
+
+// ---- data --------------------------------------------------------------------
 async function load() {
-  const st = document.getElementById('status');
+  const err = document.getElementById('error');
   try {
-    const res = await fetch(API);
-    if (!res.ok) throw new Error(res.statusText);
-    const data = await res.json();
-    render(data);
-    st.textContent = 'Updated ' + new Date(data.updated_at).toLocaleTimeString();
-    st.className = 'ok';
-  } catch(e) {
-    st.textContent = 'Error: ' + e.message;
-    st.className = 'err';
+    const res = await fetch('/api/v1/models', {signal: AbortSignal.timeout(15000)});
+    if (!res.ok) throw new Error(res.status + ' ' + res.statusText);
+    data = await res.json();
+    err.classList.remove('show');
+    render();
+  } catch (e) {
+    setHealth('bad', 'API unreachable');
+    err.textContent = `Could not load model status (${e.name === 'TimeoutError' ? 'timed out' : e.message}). Retrying every minute.`;
+    err.classList.add('show');
   }
 }
-
-async function loadTimeSeries(range) {
-  try {
-    const res = await fetch(`${TS_API}?range=${range}`);
-    const data = await res.json();
-    renderTimeSeries(data);
-  } catch(e) { console.warn('timeseries:', e); }
+function render() {
+  if (!data) return;
+  renderHealth(); renderControls(); renderSummary(); renderModels(); renderAll();
+  if (openId) renderSheetHead();
+}
+function setHealth(kind, text) {
+  document.getElementById('health').className = 'health ' + kind;
+  document.getElementById('health-text').textContent = text;
+}
+function renderHealth() {
+  const online = data.models.filter(isOnline);
+  const sites = new Set(online.flatMap(m => m.deployments.filter(d => d.replicas).map(d => d.site.name)));
+  if (Date.now() - new Date(data.updated_at) > 10 * 60000) setHealth('warn', `Data from ${timeAgo(data.updated_at)}`);
+  else if (!online.length) setHealth('warn', 'No models online');
+  else setHealth('ok', `${online.length} model${online.length === 1 ? '' : 's'} online at ${sites.size} site${sites.size === 1 ? '' : 's'}`);
+}
+function press(seg, key, value) { seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset[key] === value)); }
+function renderControls() {
+  const seg = document.getElementById('win-seg');
+  if (!seg.children.length) {
+    seg.innerHTML = data.windows.map(w => `<button type="button" data-win="${esc(w)}">${winLabel(w)}</button>`).join('');
+    seg.addEventListener('click', e => { const w = e.target.dataset.win; if (w) { win = w; store('nrpcarbon.window', w); writeHash(); render(); loadCumulative(); } });
+    document.getElementById('per-seg').addEventListener('click', e => { const p = e.target.dataset.per; if (p) { per = p; writeHash(); render(); if (openId) loadSeries(); } });
+  }
+  press(seg, 'win', win); press(document.getElementById('per-seg'), 'per', per);
+  document.getElementById('controls-note').textContent = per === 'all'
+    ? 'All tokens include prompt tokens read from the prefix cache, which cost almost no energy.'
+    : 'Prompt tokens read from the prefix cache are left out, so replicas with different cache hits compare more fairly.';
 }
 
-function render(data) {
-  lastData = data;
-  const models = (data.models||[]).slice().sort((a,b)=>b.co2_grams_per_hour-a.co2_grams_per_hour);
+// ---- figures -----------------------------------------------------------------
+const J = s => s ? s[per === 'all' ? 'joules_per_1k_tokens' : 'joules_per_1k_uncached_tokens'] : undefined;
+const MG = s => s ? s[per === 'all' ? 'co2_mg_per_1k_tokens' : 'co2_mg_per_1k_uncached_tokens'] : undefined;
+const TOK = () => per === 'all' ? '1K tokens' : '1K uncached';
+// Three significant digits, so small and large values both read.
+const g3 = v => isNum(v) ? num(v, v >= 100 ? 0 : v >= 10 ? 1 : 2) : NA;
+const watts = w => !isNum(w) ? NA : w >= 1000 ? unit((w / 1000).toFixed(2), 'kW') : unit(num(w, 0), 'W');
+const kg = g => !isNum(g) ? NA : g >= 1000 ? num(g / 1000, 1) + ' kg' : num(g, 0) + ' g';
+const rate = v => isNum(v) ? unit(v >= 1000 ? num(v, 0) : num(v, 1), 'tok/s') : NA;
+const unit = (v, u) => v === NA ? NA : `${v} <small>${u}</small>`;
+const letter = i => String.fromCharCode(65 + i);
+const hw = d => `${d.gpus_per_replica ? d.gpus_per_replica + '× ' : ''}${d.gpu_hardware}`;
 
-  const totalPower   = models.reduce((s,m)=>s+m.power_watts,0);
-  const totalCO2hr   = models.reduce((s,m)=>s+m.co2_grams_per_hour,0);
-  const totalGPUs    = models.reduce((s,m)=>s+m.gpu_count,0);
-  const activeN      = models.filter(m=>m.tokens_per_sec>0.1).length;
-  const avgIntensity = models.length ? models.reduce((s,m)=>s+m.carbon_intensity_kg_per_kwh,0)/models.length : 0;
+function tile(label, value, u) {
+  return `<div class="tile"><div class="tile-label">${label}</div><div class="tile-value">${value}</div><div class="tile-unit">${u}</div></div>`;
+}
+function renderSummary() {
+  const total = (list, f) => list.reduce((s, x) => s + (f(x) || 0), 0);
+  const live = data.models.map(m => m.live).filter(Boolean), wins = data.models.map(m => m.windows[win]).filter(Boolean);
+  const g = total(wins, s => s.co2_grams), kwh = total(wins, s => s.energy_kwh);
+  // Tokens behind the CO₂: only those with a power reading.
+  const mg = total(wins, s => isNum(MG(s)) ? s.co2_grams : 0), tok = total(wins, s => isNum(MG(s)) ? s.co2_grams * 1e6 / MG(s) : 0);
+  const mean = kwh > 0 ? g / kwh / 1000 : null;
+  document.getElementById('summary').innerHTML =
+      tile('GPU power now', watts(total(live, s => s.power_watts)), 'models shown below')
+    + tile('CO₂ now', kg(total(live, s => s.co2_grams_per_hour)) + '/h', 'at current draw')
+    + tile('Tokens now', compact(total(live, s => s.prompt_tokens_per_sec + s.generation_tokens_per_sec)) + ' /s', 'prompt + generated')
+    + tile(`CO₂, ${winLabel(win)}`, kg(g), `${num(kwh, 0)} kWh of GPU energy`)
+    + tile(`CO₂ per ${TOK()}`, tok > 0 ? g3(mg * 1e6 / tok) + ' mg' : NA, `every metered replica, ${winLabel(win)}`)
+    + tile('Mean grid intensity', num(mean, 2), `kg CO₂/kWh by energy used; US ${num(data.us_average_kg_per_kwh, 2)}`);
+}
 
-  document.getElementById('summary').innerHTML = `
-    <div class="stat"><div class="stat-label">Total Power</div><div class="stat-value">${fmt(totalPower/1000,2)}</div><div class="stat-unit">kilowatts</div></div>
-    <div class="stat"><div class="stat-label">CO₂ / hour</div><div class="stat-value">${fmt(totalCO2hr/1000,2)}</div><div class="stat-unit">kg CO₂e</div></div>
-    <div class="stat"><div class="stat-label">CO₂ / day</div><div class="stat-value">${fmt(totalCO2hr*24/1000,1)}</div><div class="stat-unit">kg CO₂e</div></div>
-    <div class="stat"><div class="stat-label">Active GPUs</div><div class="stat-value">${totalGPUs}</div><div class="stat-unit">across ${models.length} models</div></div>
-    <div class="stat"><div class="stat-label">Active Models</div><div class="stat-value">${activeN}</div><div class="stat-unit">generating tokens</div></div>
-    <div class="stat"><div class="stat-label">Avg Grid Intensity</div><div class="stat-value">${fmt(avgIntensity,3)}</div><div class="stat-unit">kg CO₂/kWh</div></div>
-  `;
+// ---- cards -------------------------------------------------------------------
+function stat(label, value, opts = {}) {
+  return `<div class="stat${opts.carbon ? ' carbon' : ''}"${opts.title ? ` title="${esc(opts.title)}"` : ''}>
+    <div class="stat-label">${label}</div><div class="stat-value${value === NA ? ' na' : ''}">${value}</div></div>`;
+}
+function liveStats(l) {
+  const run = isNum(l.requests_generating) ? num(l.requests_generating, l.requests_generating % 1 ? 1 : 0) : '0';
+  return stat('Power', watts(l.power_watts), {carbon: true, title: 'GPU power, 5-minute mean, every metered replica'})
+    + stat(per === 'all' ? 'CO₂ / 1K tokens' : 'CO₂ / 1K', isNum(MG(l)) ? unit(g3(MG(l)), 'mg') : NA, {carbon: true, title: `Per ${TOK()}, last 5 minutes, metered replicas; shown above 5 tok/s`})
+    + stat('Run / wait', `${run} / ${compact(l.requests_waiting)}`, {title: 'Requests generating at once / waiting, all replicas, last 5 minutes. Decode = Per request × requests generating'})
+    + stat('Decode', rate(l.decode_tokens_per_sec), {title: 'Output tokens per second while generating, all replicas and requests together (5 min)'})
+    + stat('Per request', rate(l.decode_tokens_per_sec_per_request), {title: 'Decode speed one request sees (5 min)'})
+    + stat('TTFT p50', secs(l.ttft_p50_seconds), {title: 'Time to first token, median over every replica (15 min)'});
+}
 
-  renderBarChart(models);
+const maxOf = (ds, f) => Math.max(0, ...ds.map(d => f(d.windows[win]) || 0));
+const bar = (v, top, cls) => isNum(v) && top > 0 ? `<div class="bar ${cls}"><i style="width:${(100 * v / top).toFixed(1)}%"></i></div>` : '';
+// Rows that served in the window. A row's letter is its place in the full
+// list, so it stays the same when the window changes.
+const shown = m => m.deployments.map((d, i) => i).filter(i => m.deployments[i].replicas || m.deployments[i].windows[win]);
+function siteTable(m, full) {
+  const ds = shown(m).map(i => m.deployments[i]), jTop = maxOf(ds, J), cTop = maxOf(ds, MG);
+  const metered = ds.filter(d => isNum(J(d.windows[win])));
+  const jLow = metered.length > 1 ? Math.min(...metered.map(d => J(d.windows[win]))) : null, cLow = metered.length > 1 ? Math.min(...metered.map(d => MG(d.windows[win]))) : null;
+  return `<div class="scroll"><table class="sites${full ? ' full' : ''}">
+    <colgroup><col style="width:${full ? 25 : 35}%"><col style="width:${full ? 15 : 18}%"><col style="width:${full ? 7 : 11}%"><col style="width:${full ? 15 : 18}%"></colgroup>
+    <thead><tr><th>Site and hardware</th><th>Energy<br>J</th><th class="num">Grid<br>kg/kWh</th><th>CO₂<br>mg</th><th class="num opt">Per request<br>tok/s</th><th class="num opt">Prompt<br>cached</th>${full ? '<th class="num">GPU<br>use</th><th class="num">Mean<br>power</th><th class="num">Tokens<br>in / out</th>' : ''}</tr></thead>
+    <tbody>${ds.map(d => {
+      const i = m.deployments.indexOf(d);
+      const s = d.windows[win], j = J(s), c = MG(s);
+      const cells = isNum(j)
+        ? `<td><span class="${j === jLow ? 'low' : ''}">${g3(j)}</span>${bar(j, jTop, '')}</td><td class="num">${d.site.carbon_intensity_kg_per_kwh.toFixed(2)}</td><td><span class="${c === cLow ? 'low' : ''}">${g3(c)}</span>${bar(c, cTop, 'co2')}</td>`
+        : `<td class="unmetered">${d.power_metered ? 'too little traffic' : 'power not metered'}</td><td class="num">${d.site.carbon_intensity_kg_per_kwh.toFixed(2)}</td><td class="unmetered">${NA}</td>`;
+      return `<tr class="${d.replicas ? '' : 'off'}"><td><div class="where"><span class="key">${letter(i)}</span>${esc(d.site.name)}</div>
+        <div class="hw">${esc(hw(d))} · ${d.replicas ? d.replicas + (d.replicas === 1 ? ' replica' : ' replicas') : 'not serving now'}${d.site.subregion ? '' : ' · grid not mapped, US average used'}</div></td>${cells}
+        <td class="num opt">${s ? num(s.decode_tokens_per_sec_per_request, 1) : NA}</td><td class="num opt">${s && isNum(s.cached_prompt_percent) ? num(s.cached_prompt_percent, 0) + '%' : NA}</td>
+        ${full ? `<td class="num">${s ? pct(s.gpu_util_percent) : NA}</td><td class="num">${s ? watts(s.power_watts) : NA}</td><td class="num">${s ? compact(s.prompt_tokens) + ' / ' + compact(s.generation_tokens) : NA}</td>` : ''}</tr>`;
+    }).join('')}</tbody></table></div>`;
+}
 
-  // Model cards
-  document.getElementById('cards').innerHTML = models.map(m=>{
-    const active = m.tokens_per_sec > 0.1;
-    const ic  = energyRatioClass(m);
-    const cc  = co2Color(m.co2_grams_per_hour);
-    const dot = intensityColor(m.carbon_intensity_kg_per_kwh);
-    const institution = m.node ? m.node.split('.').slice(-3).join('.') : '—';
-    const promptPct = active && m.tokens_per_sec > 0 ? (m.prompt_tokens_per_sec / m.tokens_per_sec * 100) : null;
+// The clean-to-coal scale the old cards had, with every site of the model on it.
+const SCALE = 0.75; // kg/kWh at the right end
+function profile(m) {
+  const at = {};
+  m.deployments.forEach((d, i) => { if (d.replicas || !isOnline(m)) (at[d.site.carbon_intensity_kg_per_kwh] = at[d.site.carbon_intensity_kg_per_kwh] || []).push(i); });
+  const x = v => Math.min(98, Math.max(2, 100 * v / SCALE)).toFixed(1);
+  const marks = Object.keys(at).map(v => `<div class="mark" style="left:${x(+v)}%" title="${esc(at[v].map(i => m.deployments[i].site.name).join(', '))}: ${(+v).toFixed(2)} kg CO₂/kWh"><span>${at[v].map(i => `<b class="key">${letter(i)}</b>`).join('')}</span></div>`).join('');
+  const us = data.us_average_kg_per_kwh;
+  return `<div class="profile"><div class="track" role="img" aria-label="Grid carbon intensity by site">
+      <div class="avg" style="left:${x(us)}%"></div>${marks}</div>
+    <div class="profile-axis"><span style="left:0">cleaner grid</span><span style="left:${x(us)}%;transform:translateX(-50%)">US average ${us.toFixed(2)}</span><span style="right:0">coal-heavy grid</span></div></div>`;
+}
 
-    // Watts comparison: NRP measured vs Commercial frontier equivalent for the same tokens.
-    // Use 24h averages so this matches the CO₂/token bar chart window; fall back to
-    // instantaneous 5-min values for pods without 24h history yet.
-    const avgPrompt = m.prompt_tokens_per_sec_avg_24h ?? m.prompt_tokens_per_sec ?? 0;
-    const avgGen    = m.generation_tokens_per_sec_avg_24h ?? m.generation_tokens_per_sec ?? 0;
-    const fw   = frontierWatts(avgPrompt, avgGen);
-    const nrpW = m.power_watts_avg_24h || m.power_watts;
-    const has24h = m.power_watts_avg_24h != null && m.power_watts_avg_24h > 0;
-    const windowLabel = has24h ? '24h avg' : '5-min';
-    let wattsCmp = '';
-    if (nrpW > 0) {
-      const ratio = fw / nrpW;
-      const nrpPct = Math.min(nrpW / fw * 100, 100).toFixed(1);
-      const ratioText = ratio >= 1.05
-        ? `${ratio.toFixed(1)}× less energy than ${FRONTIER.label} for same tokens`
-        : ratio < 0.95
-          ? `${(1/ratio).toFixed(1)}× more energy than ${FRONTIER.label}`
-          : `≈ same energy as ${FRONTIER.label}`;
-      const ratioClass = ratio >= 1.05 ? 'better' : 'worse';
-      const fIdleW = FRONTIER_IDLE_W;
-      const fMargW = fw - fIdleW;
-      wattsCmp = `
-        <div class="token-cmp">
-          <div class="token-cmp-label">Power (${windowLabel}): NRP vs. ${FRONTIER.label} for same tokens</div>
-          <div class="token-cmp-track">
-            <div class="token-cmp-bar" style="width:${nrpPct}%;background:#22c55e;top:2px;height:14px;border-radius:2px"></div>
-            <div style="position:absolute;top:2px;left:0;width:100%;height:14px;border-radius:2px;background:rgba(99,102,241,0.18)"></div>
-          </div>
-          <div class="token-cmp-legend">
-            <span style="color:#22c55e">NRP: ${nrpW.toLocaleString(undefined,{maximumFractionDigits:0})} W</span>
-            <span style="color:#6366f1">${FRONTIER.label}: ${fw.toLocaleString(undefined,{maximumFractionDigits:0})} W <span style="opacity:.6">(${fIdleW.toLocaleString()} idle + ${fMargW.toLocaleString(undefined,{maximumFractionDigits:0})} marginal)</span></span>
-          </div>
-          <div class="token-cmp-ratio ${ratioClass}">${ratioText}</div>
-        </div>`;
+// What the rows say, in words: the same grid with different hardware shows
+// the hardware; the same hardware on different grids shows the location.
+function takeaways(m) {
+  const rows = m.deployments.map((d, i) => ({d, i, s: d.windows[win]})).filter(r => isNum(J(r.s)));
+  let hard = null, loc = null;
+  const times = r => r >= 10 ? num(r, 0) : num(r, 1);
+  for (const a of rows) for (const b of rows) {
+    if (a.d.site.subregion && a.d.site.subregion === b.d.site.subregion && a.d.gpu_hardware !== b.d.gpu_hardware) {
+      const r = J(b.s) / J(a.s);
+      if (r >= 1.1 && (!hard || r > hard.r)) hard = {a, b, r};
     }
-
-    return `
-    <div class="card ${ic}">
-      <div class="card-header">
-        <div class="model-name ${m.model_name?'':'unknown'}">${esc(m.model_name||m.container)}</div>
-        <span class="badge ${active?'badge-active':'badge-idle'}">${active?'active':'idle'}</span>
-      </div>
-      <div class="card-meta">
-        <span>${esc(m.gpu_count)}× ${esc(m.gpu_hardware||'—')}</span>
-        <span>${esc(institution)}</span>${promptPct != null ? `<span>${fmt(promptPct,0)}% input tokens</span>` : ''}
-      </div>
-      <div class="metrics">
-        <div class="metric"><div class="metric-label">CO₂ / hr</div><div class="metric-value ${cc}">${fmt(m.co2_grams_per_hour)}</div><div class="metric-unit">grams</div></div>
-        <div class="metric"><div class="metric-label">GPU Power</div><div class="metric-value">${fmt(m.power_watts)}</div><div class="metric-unit">watts</div></div>
-        <div class="metric"><div class="metric-label">CO₂ / token</div><div class="metric-value">${m.co2_mg_per_token?fmt(m.co2_mg_per_token,3):'—'}</div><div class="metric-unit">mg · 5 min${m.co2_mg_per_token_avg_24h ? ` · <span style="color:var(--muted)">24h avg: ${fmt(m.co2_mg_per_token_avg_24h,3)}</span>` : ''}</div></div>
-        <div class="metric"><div class="metric-label">Input tok/s</div><div class="metric-value">${active?fmt(m.prompt_tokens_per_sec):'—'}</div><div class="metric-unit">tok/s prompt</div></div>
-        <div class="metric"><div class="metric-label">Output tok/s</div><div class="metric-value">${active?fmt(m.generation_tokens_per_sec):'—'}</div><div class="metric-unit">tok/s generated</div></div>
-        <div class="metric"><div class="metric-label">vs. ${FRONTIER.label}</div><div class="metric-value ${fw/nrpW>=1.05?'green':fw/nrpW<0.95?'red':''}">${nrpW>0?fmt(fw/nrpW,1)+'×':'—'}</div><div class="metric-unit">${fw/nrpW>=1.05?'less energy':'more energy'} · ${windowLabel}</div></div>
-      </div>
-      ${wattsCmp}
-      <div class="grid-intensity">
-        <div class="grid-intensity-header">
-          <span class="grid-location">${locationLabel(m.node)}</span>
-          <span class="grid-value" style="color:${dot}">${m.carbon_intensity_kg_per_kwh} kg CO₂/kWh</span>
-        </div>
-        <div class="grid-track">
-          <div class="grid-track-fill"></div>
-          <div class="grid-avg-tick" style="left:${(0.386/0.75*100).toFixed(1)}%"></div>
-          <div class="grid-marker" style="left:${Math.min(m.carbon_intensity_kg_per_kwh/0.75*100,100).toFixed(1)}%;background:${dot}"></div>
-        </div>
-        <div class="grid-legend">
-          <span>clean</span>
-          <span>US avg</span>
-          <span>coal</span>
-        </div>
-      </div>
-    </div>`;
-  }).join('');
-}
-
-// CO₂/token over time — only points where tokens were being generated.
-function renderTimeSeries(data) {
-  const pts = data.points || [];
-  if (!pts.length) return;
-
-  const rangeLabel = {'24h':'past 24 hours','7d':'past 7 days','30d':'past 30 days'}[currentRange]||currentRange;
-
-  const mkLabel = p => {
-    const d = new Date(p.t * 1000);
-    if (currentRange === '24h') return d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
-    if (currentRange === '7d')  return d.toLocaleDateString([],{month:'short',day:'numeric'}) + ' ' + d.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
-    return d.toLocaleDateString([],{month:'short',day:'numeric'});
+    if (a.d.gpu_hardware === b.d.gpu_hardware && a.d.gpus_per_replica === b.d.gpus_per_replica && a.d.site.carbon_intensity_kg_per_kwh < b.d.site.carbon_intensity_kg_per_kwh) {
+      const r = b.d.site.carbon_intensity_kg_per_kwh / a.d.site.carbon_intensity_kg_per_kwh;
+      if (!loc || r > loc.r) loc = {a, b, r};
+    }
+  }
+  const caveat = (a, b) => {
+    const x = a.s.cached_prompt_percent, y = b.s.cached_prompt_percent;
+    return per === 'all' && isNum(x) && isNum(y) && Math.abs(x - y) >= 15 ? ` <small>Their workloads differ too: ${num(x, 0)}% and ${num(y, 0)}% of prompt tokens were cached.</small>` : '';
   };
+  const out = [];
+  if (hard) out.push(`<p><b>Hardware:</b> on the same grid, ${esc(hw(hard.b.d))} (${letter(hard.b.i)}) used ${times(hard.r)}× the energy per token of ${esc(hw(hard.a.d))} (${letter(hard.a.i)}).${caveat(hard.a, hard.b)}</p>`);
+  if (loc) {
+    const e = J(loc.b.s) / J(loc.a.s), c = MG(loc.b.s) / MG(loc.a.s);
+    const energy = Math.abs(e - 1) < 0.05 ? 'about the same energy' : e < 1 ? `${num(100 * (1 - e), 0)}% less energy` : `${num(100 * (e - 1), 0)}% more energy`;
+    const co2 = Math.abs(c - 1) < 0.05 ? 'about the same CO₂' : c > 1 ? `${times(c)}× the CO₂` : `${num(100 * (1 - c), 0)}% less CO₂`;
+    out.push(`<p><b>Location:</b> on the same hardware, ${esc(loc.b.d.site.name)} (${letter(loc.b.i)}) used ${energy} per token than ${esc(loc.a.d.site.name)} (${letter(loc.a.i)}) and emitted ${co2}: its grid is ${times(loc.r)}× as carbon-intensive.${caveat(loc.a, loc.b)}</p>`.replace('about the same energy per token than', 'about the same energy per token as'));
+  }
+  return out.length ? `<div class="takeaway">${out.join('')}</div>` : '';
+}
 
-  // Use CO₂/token where available; show null (gap) during idle periods
-  const tokenPts  = pts.filter(p => p.co2_mg_per_token > 0);
-  const hasTokens = tokenPts.length > 0;
+const STATE_LABEL = ['not serving', 'serving, idle', 'generating'];
+function strip(m, w) {
+  const a = m.availability && m.availability[w];
+  if (!a) return `<div><div class="strip"><span></span></div><div class="strip-axis"><span>no availability data</span></div></div>`;
+  const f = t => new Date(t).toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'});
+  const c = [0, 0, 0];
+  const cells = a.states.map((s, i) => {
+    c[s]++;
+    const t0 = (a.start + i * a.step_seconds) * 1000;
+    return `<span data-s="${s}" title="${f(t0)} – ${f(t0 + a.step_seconds * 1000)}: ${STATE_LABEL[s]}"></span>`;
+  }).join('');
+  const label = `Of ${a.states.length} intervals: ${c[2]} generating, ${c[1]} serving idle, ${c[0]} not serving`;
+  return `<div><div class="strip" role="img" aria-label="${esc(label)}">${cells}</div>
+    <div class="strip-axis"><span>${winLabel(w)} ago</span><span>now</span></div></div>`;
+}
+const LEGEND = `<div class="legend"><span><i style="background:var(--strip-2)"></i>generating</span><span><i style="background:var(--strip-1)"></i>serving, idle</span><span><i style="background:var(--strip-0)"></i>not serving</span></div>`;
 
-  const datasets = hasTokens ? [
-    {
-      label: 'Cluster avg CO₂/token (mg)',
-      data: pts.map(p => p.co2_mg_per_token > 0 ? +p.co2_mg_per_token.toFixed(3) : null),
-      borderColor: '#22c55e',
-      backgroundColor: 'rgba(34,197,94,0.08)',
-      fill: true, tension: 0.3, pointRadius: 0, spanGaps: false,
-    },
-  ] : [
-    // Fallback: show CO₂/hr when no token data in range
-    {
-      label: 'CO₂ rate (kg/hr)',
-      data: pts.map(p => +(p.co2_grams_per_hour/1000).toFixed(4)),
-      borderColor: '#6366f1', backgroundColor: 'rgba(99,102,241,0.1)',
-      fill: true, tension: 0.3, pointRadius: 0,
-    }
-  ];
+function statusTag(m) {
+  return `<span class="status ${esc(m.status)}"><span class="sdot ${esc(m.status)}" aria-hidden="true"></span>${STATUS_LABEL[m.status] || esc(m.status)}</span>`;
+}
 
-  const avgToken = hasTokens
-    ? (tokenPts.reduce((s,p)=>s+p.co2_mg_per_token,0)/tokenPts.length).toFixed(2) + ' mg CO₂/token avg'
-    : 'no active generation in range — showing CO₂/hr';
+function replicaLine(m) {
+  const on = m.deployments.filter(d => d.replicas), n = on.reduce((s, d) => s + d.replicas, 0), sites = new Set(on.map(d => d.site.name)).size;
+  return n ? `${n} replica${n === 1 ? '' : 's'} at ${sites} site${sites === 1 ? '' : 's'}` : `Last seen ${timeAgo(m.last_seen)}`;
+}
+function windowHead(m) {
+  const s = m.windows[win];
+  const part = s && s.metered_percent > 0 && s.metered_percent < 95 ? ` · power known for ${num(s.metered_percent, 0)}% of tokens` : '';
+  return `<div class="stats-head"><span>Last ${winLabel(win)}, per ${TOK()}${part}</span><span>${s && isNum(s.co2_grams) ? kg(s.co2_grams) + ' CO₂' : ''}</span></div>`;
+}
+function card(m) {
+  return `
+  <article class="card ${esc(m.status)}" tabindex="0" role="button" data-id="${esc(m.id)}" aria-label="${esc(nameOf(m))}: ${STATUS_LABEL[m.status] || ''}. Open charts">
+    <div class="card-top"><div style="min-width:0"><h3 class="card-title">${esc(nameOf(m))}</h3><p class="card-hw">${replicaLine(m)}</p></div>${statusTag(m)}</div>
+    ${m.live ? `<div class="stats">${liveStats(m.live)}</div>` : ''}
+    ${windowHead(m)}
+    ${siteTable(m, false)}
+    ${takeaways(m)}
+    ${profile(m)}
+    ${strip(m, win)}
+  </article>`;
+}
+function renderModels() {
+  const el = document.getElementById('models'), ms = data.models;
+  if (!ms.length) { el.innerHTML = '<p class="empty">Loading model history from NRP Prometheus…</p>'; return; }
+  const online = ms.filter(isOnline), offline = ms.filter(m => !isOnline(m));
+  // Models that run in more than one place first: they are the comparison.
+  const many = online.filter(m => shown(m).length > 1), one = online.filter(m => shown(m).length <= 1);
+  const section = (title, list) => list.length ? `<section class="section"><div class="section-head"><h2>${title}</h2><span class="count">(${list.length})</span></div><div class="grid">${list.map(card).join('')}</div></section>` : '';
+  el.innerHTML = section('Models on several sites or GPUs', many) + section('Models on one site', one) + (offline.length ? `
+    <section class="section">
+      <button type="button" class="section-head" id="offline-toggle" aria-expanded="${offlineOpen}" aria-controls="offline-grid"><span class="sdot offline"></span><h2>Offline</h2><span class="count">(${offline.length})</span><span class="chev" aria-hidden="true">▼</span></button>
+      <div class="grid" id="offline-grid"${offlineOpen ? '' : ' hidden'}>${offline.map(card).join('')}</div>
+    </section>` : '') + LEGEND;
+  const t = document.getElementById('offline-toggle');
+  if (t) t.addEventListener('click', () => { offlineOpen = !offlineOpen; t.setAttribute('aria-expanded', offlineOpen); document.getElementById('offline-grid').hidden = !offlineOpen; });
+}
+// Every model, site and GPU type on one scale, lowest CO₂ per token first.
+function renderAll() {
+  const rows = data.models.flatMap(m => m.deployments.map(d => ({m, d, s: d.windows[win]}))).filter(r => isNum(MG(r.s))).sort((a, b) => MG(a.s) - MG(b.s));
+  const jTop = Math.max(0, ...rows.map(r => J(r.s))), cTop = Math.max(0, ...rows.map(r => MG(r.s)));
+  document.getElementById('all-note').textContent = `Per ${TOK()}, last ${winLabel(win)}, lowest CO₂ first. Models differ in size and workload.`;
+  document.getElementById('all').innerHTML = `<table class="sites"><thead><tr><th>Model</th><th>Site and hardware</th><th style="width:24%">Energy, J</th><th style="width:24%">CO₂, mg</th></tr></thead><tbody>${rows.map(r =>
+    `<tr><td class="where">${esc(nameOf(r.m))}</td><td>${esc(r.d.site.name)}<div class="hw">${esc(hw(r.d))}</div></td><td>${g3(J(r.s))}${bar(J(r.s), jTop, '')}</td><td>${g3(MG(r.s))}${bar(MG(r.s), cTop, 'co2')}</td></tr>`).join('')}</tbody></table>`;
+}
 
-  const yTitle = hasTokens ? 'mg CO₂ / token' : 'kg CO₂ / hr';
-  const tooltipFmt = hasTokens
-    ? c => ` ${c.dataset.label}: ${c.parsed.y != null ? c.parsed.y.toFixed(3) : '—'} mg/token`
-    : c => ` ${c.parsed.y.toFixed(3)} kg CO₂/hr`;
+const modelsEl = document.getElementById('models');
+modelsEl.addEventListener('click', e => { const c = e.target.closest('.card'); if (c) openModel(c.dataset.id, c); });
+modelsEl.addEventListener('keydown', e => {
+  const c = e.target.closest('.card');
+  if (c && e.target === c && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openModel(c.dataset.id, c); }
+});
 
-  const chartData = { labels: pts.map(mkLabel), datasets };
-  const lc = chartColors();
-  const options = {
+// ---- drill-down ----------------------------------------------------------------
+// After showDetailOverlay() in nrp-site's llm-status.astro.
+const overlay = document.getElementById('overlay');
+
+function openModel(id, from) {
+  openId = id;
+  lastFocus = from || document.activeElement;
+  writeHash();
+  if (!renderSheetHead()) return;
+  const wasOpen = !overlay.hidden;
+  overlay.hidden = false;
+  document.body.classList.add('modal-open');
+  if (!wasOpen) overlay.scrollTop = 0;
+  buildCharts();
+  document.getElementById('back').focus();
+  loadSeries();
+  clearInterval(sheetTimer);
+  sheetTimer = setInterval(loadSeries, 60000);
+}
+function closeModel() {
+  if (overlay.hidden) return;
+  overlay.hidden = true;
+  document.body.classList.remove('modal-open');
+  clearInterval(sheetTimer);
+  seriesSeq++;
+  Object.values(charts).forEach(c => c.chart && c.chart.destroy());
+  charts = {};
+  openId = null;
+  writeHash();
+  const back = lastFocus && document.contains(lastFocus) ? lastFocus : document.querySelector('.card');
+  if (back) back.focus();
+}
+document.getElementById('back').addEventListener('click', closeModel);
+overlay.addEventListener('click', e => { if (e.target === overlay) closeModel(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModel(); });
+addEventListener('hashchange', () => {
+  const id = new URLSearchParams(location.hash.slice(1)).get('model');
+  if (id && id !== openId) openModel(id);
+  else if (!id) closeModel();
+});
+
+// The sheet's header, re-rendered on every overview refresh. Returns false
+// (and drops the deep link) for an id the API does not know.
+function renderSheetHead() {
+  const m = data && data.models.find(x => x.id === openId);
+  if (!m) return false;
+  const s = m.windows[win], w = s && s.power_watts, met = s ? s.metered_percent / 100 : 0;
+  // The same tokens on a frontier-scale deployment (see /methodology).
+  const on = w > 0 ? s.energy_kwh * 3.6e6 / w : 0; // metered seconds
+  const fw = on && met > 0.5 ? frontierWatts(s.prompt_tokens * met / on, s.generation_tokens * met / on) / w : null;
+  document.getElementById('sheet-status').innerHTML = statusTag(m);
+  document.getElementById('sheet-head').innerHTML = `
+    <h2 id="sheet-title">${esc(nameOf(m))}</h2>
+    <p class="meta">${replicaLine(m)} · served as <code>${esc(m.model_name)}</code></p>
+    ${m.live ? `<div class="stats-head"><span>Now</span><span>updated ${new Date(data.updated_at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}</span></div><div class="stats">${liveStats(m.live)}</div>` : ''}
+    ${windowHead(m)}${siteTable(m, true)}
+    <div style="margin:.8rem 0">${takeaways(m)}</div>${profile(m)}
+    ${fw ? `<p class="frontier" style="margin-top:.8rem">A frontier-scale commercial model would draw about ${fw >= 1.05 ? num(fw, 1) + '× more power' : fw < 0.95 ? num(1 / fw, 1) + '× less power' : 'the same power'} to serve these tokens (<a href="/methodology#frontier">estimate</a>).</p>` : ''}`;
+  return true;
+}
+
+// One entry per chart, one line per site and GPU type. f reads a point's stats.
+const CHARTS = [
+  {key: 'j', title: 'Energy per 1,000 tokens', unit: 'J', d: 1, f: s => J(s)},
+  {key: 'mg', title: 'CO₂ per 1,000 tokens', unit: 'mg', d: 2, f: s => MG(s)},
+  {key: 'power', title: 'GPU power', unit: 'W', d: 0, f: s => s.power_watts},
+  {key: 'co2', title: 'CO₂', unit: 'g/h', d: 0, f: s => s.co2_grams_per_hour},
+  {key: 'gen', title: 'Output', unit: 'tok/s', d: 1, note: 'all requests, wall-clock', f: s => s.generation_tokens_per_sec},
+  {key: 'per', title: 'Per request', unit: 'tok/s', d: 1, note: 'while decoding', f: s => s.decode_tokens_per_sec_per_request},
+  {key: 'cached', title: 'Prompt tokens cached', unit: '%', d: 0, max: 100, f: s => s.cached_prompt_percent},
+  {key: 'util', title: 'GPU utilisation', unit: '%', d: 0, max: 100, f: s => s.gpu_util_percent},
+];
+// Four hues that stay distinct for colour-blind readers; later rows are grey.
+const COLORS = ['--c1', '--c2', '--c3', '--c4'];
+function buildCharts() {
+  const seg = document.getElementById('range-seg');
+  seg.innerHTML = RANGES.map(r => `<button type="button" data-range="${r}" aria-pressed="${r === range}">${r}</button>`).join('');
+  seg.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    range = b.dataset.range;
+    seg.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x.dataset.range === range));
+    loadSeries();
+  }));
+  Object.values(charts).forEach(c => c.chart && c.chart.destroy());
+  document.getElementById('charts').innerHTML = CHARTS.map(c => `
+    <div class="chart${c.wide ? ' wide' : ''}">
+      <h3>${c.title}${c.unit ? ` <small>(${c.unit})</small>` : ''}${c.note ? ` <small>· ${c.note}</small>` : ''}</h3>
+      <div class="chart-box"><canvas data-key="${c.key}" aria-label="${esc(c.title)} over time"></canvas><div class="nodata">Loading…</div></div>
+    </div>`).join('');
+  document.getElementById('series-note').textContent = '';
+  charts = {};
+  CHARTS.forEach(c => { charts[c.key] = {cfg: c, chart: null, ds: null, range: null}; });
+}
+// Missing steps (the model was not serving) become gaps, not straight lines.
+function withGaps(points, step) {
+  const out = [];
+  for (let i = 0; i < points.length; i++) {
+    if (i > 0 && points[i][0] - points[i - 1][0] > step * 1.5) out.push({x: (points[i - 1][0] + step) * 1000, y: null});
+    out.push({x: points[i][0] * 1000, y: points[i][1]});
+  }
+  return out;
+}
+function stepLabel(s) { return s >= 3600 ? s / 3600 + ' h' : s >= 60 ? s / 60 + ' min' : s + ' s'; }
+
+function showNoData(c, text) {
+  if (c.chart) { c.chart.destroy(); c.chart = null; }
+  c.ds = null;
+  const nd = document.querySelector(`canvas[data-key="${c.cfg.key}"] + .nodata`);
+  if (nd) { nd.textContent = text; nd.hidden = false; }
+}
+
+function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+function alpha(color, a) {
+  const m = /^#([0-9a-f]{6})$/i.exec(color);
+  if (!m) return color;
+  const n = parseInt(m[1], 16);
+  return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
+}
+function timeUnit(r) { return r === '3h' ? 'minute' : r === '24h' ? 'hour' : 'day'; }
+
+// After makeChartOptions() in nrp-site's llm-status.astro, with colours from
+// this page's theme tokens so the charts follow light and dark.
+function chartOptions(cfg, r, multi, span) {
+  const fmt = v => v == null ? '' : cfg.unit === 's' ? secs(v) : num(v, cfg.d) + (cfg.unit === '%' ? '%' : cfg.unit ? ' ' + cfg.unit : '');
+  return {
     responsive: true,
-    interaction: { mode:'index', intersect:false },
+    maintainAspectRatio: false,
+    animation: false,
+    interaction: {mode: 'index', intersect: false},
     plugins: {
-      legend: { labels:{ color:lc.legend, font:{size:10}, boxWidth:12 } },
-      title: { display:true, text:`${rangeLabel} — ${avgToken}`,
-               color:lc.tick, font:{size:11, weight:'normal'}, padding:{bottom:8} },
-      tooltip: { callbacks: { label: tooltipFmt } }
+      legend: {display: multi, position: 'top', align: 'end', labels: {color: css('--ink-2'), usePointStyle: true, pointStyle: 'circle', boxWidth: 6, boxHeight: 6, padding: 10, font: {size: 11}}},
+      tooltip: {
+        backgroundColor: css('--surface'), titleColor: css('--ink'), bodyColor: css('--ink-2'),
+        borderColor: css('--border-2'), borderWidth: 1, padding: 8,
+        callbacks: {label: ctx => ctx.parsed.y == null ? null : `${ctx.dataset.label}: ${fmt(ctx.parsed.y)}`},
+      },
     },
     scales: {
-      x: { ticks:{color:lc.tick,font:{size:10},maxTicksLimit:10}, grid:{color:lc.grid} },
-      y: { ticks:{color:lc.tick,font:{size:10}}, grid:{color:lc.grid},
-           title:{display:true, text:yTitle, color:lc.tick, font:{size:10}},
-           beginAtZero:true }
-    }
+      x: {
+        type: 'time', min: span && span[0], max: span && span[1],
+        time: {unit: timeUnit(r), displayFormats: {minute: 'HH:mm', hour: 'MMM d HH:mm', day: 'MMM d'}, tooltipFormat: 'MMM d, HH:mm'},
+        grid: {color: css('--grid')}, border: {color: css('--axis')},
+        ticks: {color: css('--muted'), maxRotation: 0, autoSkipPadding: 20, font: {size: 10}},
+      },
+      y: {
+        beginAtZero: true, suggestedMax: cfg.max,
+        grid: {color: css('--grid')}, border: {display: false},
+        ticks: {color: css('--muted'), font: {size: 10}, maxTicksLimit: 5,
+          callback: v => cfg.unit === '%' ? v + '%' : cfg.unit === 's' ? secs(v) : Math.abs(v) < 1000 ? +(+v).toFixed(2) : compact(v)},
+      },
+    },
   };
+}
 
-  if (lineChart) {
-    lineChart.data = chartData;
-    lineChart.options.plugins.title.text = `${rangeLabel} — ${avgToken}`;
-    lineChart.update('none');
-  } else {
-    lineChart = new Chart(document.getElementById('lineChart'), { type:'line', data:chartData, options });
+function drawChart(c, ds, r, span) {
+  const canvas = document.querySelector(`canvas[data-key="${c.cfg.key}"]`);
+  if (!canvas) return;
+  canvas.nextElementSibling.hidden = true;
+  c.ds = ds; c.range = r; c.span = span;
+  const multi = ds.length > 1;
+  const datasets = ds.map(d => {
+    const col = css(d.colorVar);
+    return {label: d.label, data: d.data, borderColor: col, backgroundColor: alpha(col, .12),
+      borderWidth: 1.75, pointRadius: 0, pointHoverRadius: 3, tension: 0.2, fill: !multi, spanGaps: false};
+  });
+  if (c.chart) c.chart.destroy();
+  c.chart = new Chart(canvas, {type: 'line', data: {datasets}, options: chartOptions(c.cfg, r, multi, span)});
+}
+
+function restyleCharts() {
+  for (const c of Object.values(charts)) if (c.chart && c.ds) drawChart(c, c.ds, c.range, c.span);
+  if (cumChart) styleCumulative();
+}
+
+async function loadSeries() {
+  const m = data && data.models.find(x => x.id === openId);
+  if (!m) return;
+  const seq = ++seriesSeq, r = range;
+  let body;
+  try {
+    const res = await fetch(`/api/v1/timeseries?model=${encodeURIComponent(m.id)}&range=${r}`, {signal: AbortSignal.timeout(30000)});
+    if (!res.ok) throw new Error(res.status + ' ' + res.statusText);
+    body = await res.json();
+  } catch (e) {
+    if (seq === seriesSeq) Object.values(charts).forEach(c => showNoData(c, 'Could not load: ' + e.message));
+    return;
+  }
+  if (seq !== seriesSeq || m.id !== openId) return;
+  document.getElementById('series-note').textContent = `Averages over ${stepLabel(body.step_seconds)}, one line per site and GPU type; gaps are time without data.`;
+  const step = body.step_seconds, end = Date.now(), span = [end - (r === '24h' ? 1 : 7) * 864e5, end];
+  const byId = Object.fromEntries(body.lines.map(l => [l.id, l.points]));
+  for (const c of Object.values(charts)) {
+    const ds = m.deployments.map((d, i) => ({
+      label: `${letter(i)} ${d.site.name.split(',')[0]}, ${hw(d)}`, colorVar: COLORS[i] || '--muted',
+      data: withGaps((byId[d.id] || []).map(p => [p.t + step / 2, c.cfg.f(p.s)]).filter(p => isNum(p[1])), step),
+    })).filter(d => d.data.length);
+    if (ds.length) drawChart(c, ds, r, span); else showNoData(c, 'No data');
   }
 }
 
-document.querySelectorAll('#time-range-tabs .range-tab').forEach(btn => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('#time-range-tabs .range-tab').forEach(b=>b.classList.remove('active'));
-    btn.classList.add('active');
-    currentRange = btn.dataset.range;
-    if (lineChart) { lineChart.destroy(); lineChart = null; }
-    loadTimeSeries(currentRange);
-  });
-});
+// ---- cumulative CO2 chart ----------------------------------------------------
+function styleCumulative() {
+  const o = cumChart.options;
+  o.scales.x.ticks.color = o.scales.y.ticks.color = o.scales.y.title.color = css('--muted');
+  o.scales.x.grid.color = o.scales.y.grid.color = css('--grid');
+  cumChart.data.datasets[0].borderColor = css('--accent');
+  cumChart.data.datasets[0].backgroundColor = css('--accent-wash');
+  cumChart.update('none');
+}
 
-document.querySelectorAll('#bar-mode-tabs .range-tab').forEach(btn => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('#bar-mode-tabs .range-tab').forEach(b=>b.classList.remove('active'));
-    btn.classList.add('active');
-    barMode = btn.dataset.mode;
-    if (lastData) renderBarChart(lastData.models || []);
+async function loadCumulative() {
+  let ts;
+  try { ts = await (await fetch(`/api/v1/timeseries?range=${win}`)).json(); } catch (e) { console.warn('timeseries:', e); return; }
+  const pts = (ts.lines[0] || {points: []}).points;
+  let sum = 0;
+  const cum = pts.map(p => ({x: (p.t + ts.step_seconds) * 1000, y: +((sum += p.s.co2_grams || 0) / 1000).toFixed(3)}));
+  document.getElementById('cum-title').textContent = `Cumulative LLM CO₂, last ${winLabel(win)}`;
+  document.getElementById('cum-total').textContent = pts.length ? `Total ${kg(sum)} CO₂, metered replicas` : 'No data';
+  renderReferenceFrames(sum);
+  const tu = win === '24h' ? 'hour' : 'day';
+  if (cumChart) { cumChart.data.datasets[0].data = cum; cumChart.options.scales.x.time.unit = tu; styleCumulative(); return; }
+  cumChart = new Chart(document.getElementById('cum-chart'), {
+    type: 'line',
+    data: {datasets: [{label: 'Cumulative CO₂ (kg)', data: cum, borderWidth: 2, fill: true, tension: 0, pointRadius: 0, pointHoverRadius: 4}]},
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false, interaction: {mode: 'index', intersect: false},
+      plugins: {legend: {display: false}, tooltip: {callbacks: {label: c => ` ${num(c.parsed.y, 2)} kg CO₂ so far`}}},
+      scales: {
+        x: {type: 'time', time: {unit: tu, displayFormats: {hour: 'HH:mm', day: 'MMM d'}, tooltipFormat: 'MMM d, HH:mm'}, ticks: {font: {size: 10}, maxRotation: 0, autoSkipPadding: 20}, grid: {display: false}},
+        y: {beginAtZero: true, ticks: {font: {size: 10}}, grid: {}, title: {display: true, text: 'kg CO₂, cumulative', font: {size: 10}}},
+      },
+    },
   });
-});
+  styleCumulative();
+}
+function renderReferenceFrames(g) {
+  document.getElementById('ref-frames').innerHTML = [
+    ['Miles driven', num(g / REF.carGPerMile, 0), 'average gas car (EPA)'],
+    ['Phone charges', num(g / REF.phoneChargeG, 0), 'full smartphone charges'],
+    ['Fridge runtime', num(g / (REF.fridgeW * data.us_average_kg_per_kwh) / 24, 0), 'days on the average US grid'],
+    ['Tree absorption', num(g / (REF.treeKgPerMonth * 1000), 1), 'tree-months'],
+  ].map(t => tile(...t)).join('');
+}
 
-load();
-loadTimeSeries(currentRange);
-setInterval(load, 30000);
-setInterval(() => loadTimeSeries(currentRange), 300000);
+// ---- wiring ------------------------------------------------------------------
+applyTheme(theme);
+load().then(() => { if (!data) return; loadCumulative(); if (openId && overlay.hidden) openModel(openId); });
+setInterval(load, 60000);
+setInterval(() => data && loadCumulative(), 300000);
 </script>
 </body>
 </html>

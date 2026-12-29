@@ -13,10 +13,14 @@ This project is based upon the original [NRP LLM Dashboard](https://nrp.ai/llm-s
 
 1. **GPU power** is read from [NVIDIA DCGM Exporter](https://github.com/NVIDIA/dcgm-exporter)
    metrics already collected by the cluster's Prometheus instance.
-2. **Token throughput** is read from vLLM's built-in Prometheus metrics.
-3. **Grid carbon intensity** is looked up per node using
-   [EPA eGRID 2022](https://www.epa.gov/egrid) subregion averages
-   (see `internal/carbon/intensity.go`).
+2. **Token throughput** and speed are read from vLLM's built-in Prometheus metrics.
+3. **Grid carbon intensity** is looked up from each node's `topology.kubernetes.io/zone`
+   label using [EPA eGRID2023](https://www.epa.gov/egrid) subregion averages
+   (see `internal/grid/grid.go`).
+
+Results are grouped by model, with one row for each site and GPU type the model runs on,
+so the effects of hardware and location can be compared. The service keeps seven days of
+five-minute steps in memory (`internal/fleet`) and refills them from Prometheus at startup.
 
 Carbon = Energy x Grid Intensity. See the
 [Methodology](https://carbon-api.nrp-nautilus.io/methodology) page for full details.
@@ -44,12 +48,13 @@ kubectl -n biodiversity rollout restart deployment/carbon-api
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/v1/carbon` | Current metrics for all models |
-| `GET /api/v1/carbon/timeseries?range=24h\|7d\|30d` | Cluster-wide CO2 and power time series |
-| `GET /api/v1/carbon/{ns}/{container}/{metric}?range=...` | Per-model time series (`power_watts`, `co2_grams_per_hour`, `co2_mg_per_token`) |
+| `GET /api/v1/models` | Every model with its sites and hardware: live figures and 24-hour and 7-day averages |
+| `GET /api/v1/timeseries?model=<name>&range=24h\|7d` | History of one model, one line per site and GPU type; the whole fleet without `model` |
+| `GET /api/v1/carbon` | Current metrics as a flat list, one entry per model, site and GPU type |
+| `GET /api/v1/carbon/timeseries?range=24h\|7d` | Cluster-wide CO2 and power time series |
 | `GET /healthz` | Health check |
 
-
+Prometheus keeps about seven days, so `range=30d` on the last series returns seven.
 
 ## License
 
