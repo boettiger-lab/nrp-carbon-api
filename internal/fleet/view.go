@@ -38,6 +38,14 @@ type Stats struct {
 	Running    *float64 `json:"requests_generating,omitempty"`
 	Waiting    float64  `json:"requests_waiting"`
 	TTFT       *float64 `json:"ttft_p50_seconds,omitempty"`
+	E2E50      *float64 `json:"e2e_p50_seconds,omitempty"`
+	E2E95      *float64 `json:"e2e_p95_seconds,omitempty"`
+	Queue95    *float64 `json:"queue_p95_seconds,omitempty"`
+	// KV cache: each replica's 5-minute peak, averaged, and the highest of them.
+	KVMean     *float64 `json:"kv_cache_percent,omitempty"`
+	KVPeak     *float64 `json:"kv_cache_peak_percent,omitempty"`
+	SpecAccept *float64 `json:"spec_decode_accept_percent,omitempty"` // absent without speculative decoding
+	Preempted  float64  `json:"preemptions"`
 	Hours      float64  `json:"replica_hours"`
 	MeteredPct float64  `json:"metered_percent"` // share of tokens with a power reading
 }
@@ -103,6 +111,8 @@ type sum struct {
 	mTokens, mNew               float64 // tokens, and uncached tokens, of metered steps
 	decodeS, waiting            float64
 	utilSum, utilN, secs, mSecs float64
+	kvSum, kvN, kvPeak          float64
+	drafted, accepts, preempt   float64
 	perReplica                  map[replica]*[2]float64
 	metered                     map[int64]bool // steps with a power reading
 	first, last                 int64
@@ -115,6 +125,10 @@ func (a *sum) add(k replica, ts int64, c *Cell, intensity float64) {
 	a.prompt, a.cached, a.gen, a.reqs = a.prompt+c.Prompt, a.cached+c.Cached, a.gen+c.Gen, a.reqs+c.Reqs
 	a.decodeS += c.DecodeS
 	a.waiting += c.Waiting
+	a.drafted, a.accepts, a.preempt = a.drafted+c.Drafted, a.accepts+c.Accepts, a.preempt+c.Preempt
+	if c.HasKV {
+		a.kvSum, a.kvN, a.kvPeak = a.kvSum+c.KV, a.kvN+1, math.Max(a.kvPeak, c.KV)
+	}
 	if c.Metered {
 		j := c.Watts * stepSec
 		a.joules, a.grams, a.mSecs = a.joules+j, a.grams+j/3.6e6*intensity*1000, a.mSecs+stepSec
@@ -149,7 +163,13 @@ const minRate = 5
 // that rates and mean power are taken over.
 func (a *sum) stats(span float64, live bool) *Stats {
 	st := &Stats{PromptTokens: math.Round(a.prompt), GenTokens: math.Round(a.gen), Requests: math.Round(a.reqs), MeteredReqs: math.Round(a.mReqs),
-		PromptPerSec: round(a.prompt/span, 1), GenPerSec: round(a.gen/span, 1), Hours: round(a.secs/3600, 1)}
+		PromptPerSec: round(a.prompt/span, 1), GenPerSec: round(a.gen/span, 1), Hours: round(a.secs/3600, 1), Preempted: math.Round(a.preempt)}
+	if a.kvN > 0 {
+		st.KVMean, st.KVPeak = ref(round(a.kvSum/a.kvN, 1)), ref(round(a.kvPeak, 1))
+	}
+	if a.drafted > 0 {
+		st.SpecAccept = ref(round(math.Min(100, 100*a.accepts/a.drafted), 1))
+	}
 	if live {
 		st.Waiting = math.Round(a.waiting)
 	}
@@ -339,13 +359,9 @@ func (s *Store) Snapshot() *Snapshot {
 	for name, a := range models {
 		m := &Model{ID: name, Name: name, Status: statusName[a.st], LastSeen: time.Unix(lastSeen[name], 0).UTC(), Availability: strips[name], Deployments: []*Deployment{}}
 		m.Live, m.Windows = fill(a)
-		if v, ok := s.ttft["15m"][name]; ok && m.Live != nil {
-			m.Live.TTFT = ref(round(v, 3))
-		}
+		s.setLatency(m.Live, "15m", name)
 		for w, st := range m.Windows {
-			if v, ok := s.ttft[w][name]; ok {
-				st.TTFT = ref(round(v, 3))
-			}
+			s.setLatency(st, w, name)
 		}
 		if len(m.Windows) == 0 && m.Live == nil {
 			continue
@@ -395,6 +411,17 @@ func (s *Store) Snapshot() *Snapshot {
 	})
 	out.DataStart = time.Unix(oldest, 0).UTC()
 	return out
+}
+
+func (s *Store) setLatency(st *Stats, w, model string) {
+	if st == nil {
+		return
+	}
+	for name, p := range map[string]**float64{"ttft50": &st.TTFT, "e2e50": &st.E2E50, "e2e95": &st.E2E95, "queue95": &st.Queue95} {
+		if v, ok := s.lat[w][name][model]; ok {
+			*p = ref(round(v, 3))
+		}
+	}
 }
 
 func b2i(b bool) int {

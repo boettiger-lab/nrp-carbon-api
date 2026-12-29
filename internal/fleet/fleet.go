@@ -48,6 +48,11 @@ type Cell struct {
 	Busy    float64 // share of the step with any request running
 	Waiting float64
 	Reqs    float64
+	HasKV   bool
+	KV      float64 // peak share of the KV cache in use, %
+	Drafted float64 // speculative tokens proposed, and those kept
+	Accepts float64
+	Preempt float64 // running requests evicted to free KV cache
 }
 
 // replica identifies a pod on a node: a StatefulSet pod keeps its name when it
@@ -71,7 +76,7 @@ type Store struct {
 	pods     map[podID]podInfo
 	reqGPU   map[podID]nodeGPU
 	nodes    map[string]nodeInfo
-	ttft     map[string]map[string]float64 // window -> model -> median seconds
+	lat      map[string]map[string]map[string]float64 // window, latency, model
 	lastStep int64
 	now      func() time.Time
 }
@@ -83,7 +88,7 @@ type nodeGPU struct {
 
 func New(p Prom) *Store {
 	return &Store{p: p, cells: map[replica]map[int64]*Cell{}, live: map[replica]*Cell{}, pods: map[podID]podInfo{},
-		reqGPU: map[podID]nodeGPU{}, nodes: map[string]nodeInfo{}, ttft: map[string]map[string]float64{}, now: time.Now}
+		reqGPU: map[podID]nodeGPU{}, nodes: map[string]nodeInfo{}, lat: map[string]map[string]map[string]float64{}, now: time.Now}
 }
 
 // once averages the copies of a series that differ only in how it was scraped:
@@ -118,6 +123,10 @@ func queries() map[string]string {
 		"gen":     rate("vllm:generation_tokens_total"),
 		"decode":  rate("vllm:inter_token_latency_seconds_sum"),
 		"reqs":    rate("vllm:request_success_total"),
+		"kv":      byPod(`max_over_time(vllm:kv_cache_usage_perc{`+selector+`}[5m])`, "") + ` * 100`,
+		"drafted": rate("vllm:spec_decode_num_draft_tokens_total"),
+		"accepts": rate("vllm:spec_decode_num_accepted_tokens_total"),
+		"preempt": rate("vllm:num_preemptions_total"),
 	}
 }
 
@@ -390,6 +399,9 @@ func build(r map[string][]prom.RangeSeries, known map[podID]podInfo) (table, map
 		"waiting": func(c *Cell, v float64) { c.Waiting = v }, "prompt": func(c *Cell, v float64) { c.Prompt = v },
 		"cached": func(c *Cell, v float64) { c.Cached = v }, "gen": func(c *Cell, v float64) { c.Gen = v },
 		"decode": func(c *Cell, v float64) { c.DecodeS = v }, "reqs": func(c *Cell, v float64) { c.Reqs = v },
+		"kv":      func(c *Cell, v float64) { c.KV, c.HasKV = v, true },
+		"drafted": func(c *Cell, v float64) { c.Drafted = v }, "accepts": func(c *Cell, v float64) { c.Accepts = v },
+		"preempt": func(c *Cell, v float64) { c.Preempt = v },
 	}
 	for name, f := range set {
 		for _, sr := range r[name] {
@@ -496,22 +508,54 @@ func (s *Store) refreshLive() error {
 	return nil
 }
 
-// refreshTTFT computes each model's median time to first token over w.
-func (s *Store) refreshTTFT(w string) error {
-	res, err := s.p.Query(`histogram_quantile(0.5, sum by (le, model_name) (` + once(`rate(vllm:time_to_first_token_seconds_bucket{`+selector+`}[`+w+`])`) + `))`)
-	if err != nil {
-		return err
+// latencies are the per-model quantiles the cards show.
+var latencies = map[string]struct {
+	hist string
+	q    float64
+}{
+	"ttft50":  {"vllm:time_to_first_token_seconds", 0.5},
+	"e2e50":   {"vllm:e2e_request_latency_seconds", 0.5},
+	"e2e95":   {"vllm:e2e_request_latency_seconds", 0.95},
+	"queue95": {"vllm:request_queue_time_seconds", 0.95},
+}
+
+// minTail is the fewest requests a 95th percentile is given for.
+const minTail = 20
+
+func latencyQuery(hist string, q float64, w string) string {
+	sel := `{` + selector + `}[` + w + `]`
+	expr := fmt.Sprintf(`histogram_quantile(%g, sum by (le, model_name) (`, q) + once(`rate(`+hist+`_bucket`+sel+`)`) + `))`
+	if q > 0.5 {
+		expr += fmt.Sprintf(` and on (model_name) (sum by (model_name) (%s) >= %d)`, once(`increase(`+hist+`_count`+sel+`)`), minTail)
 	}
-	m := map[string]float64{}
-	for _, r := range res {
-		if !math.IsNaN(r.Value) && !math.IsInf(r.Value, 0) {
-			m[r.Metric["model_name"]] = r.Value
+	return expr
+}
+
+// refreshLatency computes each model's latency quantiles over w.
+func (s *Store) refreshLatency(w string) error {
+	var first error
+	for name, l := range latencies {
+		res, err := s.p.Query(latencyQuery(l.hist, l.q, w))
+		if err != nil {
+			if first == nil {
+				first = fmt.Errorf("%s: %w", name, err)
+			}
+			continue
 		}
+		m := map[string]float64{}
+		for _, r := range res {
+			if !math.IsNaN(r.Value) && !math.IsInf(r.Value, 0) {
+				m[r.Metric["model_name"]] = r.Value
+			}
+		}
+		s.mu.Lock()
+		if s.lat[w] == nil {
+			s.lat[w] = map[string]map[string]float64{}
+		}
+		s.lat[w][name] = m
+		s.mu.Unlock()
 	}
-	s.mu.Lock()
-	s.ttft[w] = m
-	s.mu.Unlock()
-	return nil
+	return first
 }
 
 func lastFullStep(now time.Time) time.Time { return now.Add(-time.Minute).Truncate(Step) }
@@ -543,7 +587,7 @@ func (s *Store) Run() {
 	}
 	log.Printf("fleet: backfilled %d of 7 days", 7-len(failed))
 	for _, w := range []string{"15m", "24h", "7d"} {
-		try("ttft", s.refreshTTFT(w))
+		try("latency", s.refreshLatency(w))
 	}
 	for i := 1; ; i++ {
 		time.Sleep(time.Minute)
@@ -556,15 +600,15 @@ func (s *Store) Run() {
 		}
 		if e := lastFullStep(s.now()); e.After(last) {
 			try("steps", s.ingest(last.Add(Step), e))
-			try("ttft", s.refreshTTFT("15m"))
+			try("latency", s.refreshLatency("15m"))
 			if len(failed) > 0 && try("backfill", s.ingest(failed[0][0], failed[0][1])) {
 				failed = failed[1:]
 			}
 		}
 		if i%60 == 0 {
 			try("nodes", s.refreshNodes())
-			try("ttft", s.refreshTTFT("24h"))
-			try("ttft", s.refreshTTFT("7d"))
+			try("latency", s.refreshLatency("24h"))
+			try("latency", s.refreshLatency("7d"))
 		}
 	}
 }

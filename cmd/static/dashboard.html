@@ -236,7 +236,7 @@
   .takeaway{font-size:.78rem;line-height:1.45;color:var(--ink);background:var(--accent-wash);border-radius:6px;padding:.5rem .6rem;}
   .takeaway p+p{margin-top:.35rem;} .takeaway small{color:var(--ink-2);}
   .sites td.num+td,.sites th.num+th{padding-left:.3rem;}
-  .scroll{overflow-x:auto;} .sites.full{min-width:760px;}
+  .scroll{overflow-x:auto;} .sites.full{min-width:880px;}
   @media (max-width:560px){.sites:not(.full) .opt{display:none;}}
 
   /* ---- grid profile: every site of a model on one clean-to-coal scale ---- */
@@ -509,7 +509,23 @@ function liveStats(l) {
     + stat('Run / wait', `${run} / ${compact(l.requests_waiting)}`, {title: 'Requests generating at once / waiting, all replicas, last 5 minutes. Decode = Per request × requests generating'})
     + stat('Decode', rate(l.decode_tokens_per_sec), {title: 'Output tokens per second while generating, all replicas and requests together (5 min)'})
     + stat('Per request', rate(l.decode_tokens_per_sec_per_request), {title: 'Decode speed one request sees (5 min)'})
-    + stat('TTFT p50', secs(l.ttft_p50_seconds), {title: 'Time to first token, median over every replica (15 min)'});
+    + stat('TTFT p50', secs(l.ttft_p50_seconds), {title: 'Time to first token, median over every replica (15 min)'})
+    + stat('KV cache', pct(l.kv_cache_peak_percent), {title: 'Share of the KV cache in use on the fullest replica, peak over the last 5 minutes. Near 100%, requests wait or are preempted'})
+    + stat('Prompt cached', pct(l.cached_prompt_percent), {title: 'Share of prompt tokens read from the prefix cache, last 5 minutes'})
+    + stat('Spec accept', pct(l.spec_decode_accept_percent), {title: isNum(l.spec_decode_accept_percent) ? 'Share of speculative tokens accepted, last 5 minutes' : 'No speculative decoding reported in the last 5 minutes'});
+}
+const pair = (a, b, f) => isNum(a) || isNum(b) ? `${f(a)} / ${f(b)}` : NA;
+// Figures only the opened model shows.
+// vLLM's shortest bucket for these two is 0.3 s; below it a quantile is only a guess.
+const coarse = v => isNum(v) && v <= 0.3 ? '&lt;0.3 s' : secs(v);
+const tailStats = (s, w) => stat('E2E p50 / p95', pair(s.e2e_p50_seconds, s.e2e_p95_seconds, coarse), {title: `Whole request, start to finish (${w}); p95 needs 20 requests`})
+  + stat('Queue p95', coarse(s.queue_p95_seconds), {title: `Wait before a request starts: 5% waited longer (${w})`});
+function windowStats(s) {
+  return s ? `<div class="stats" style="margin-top:.8rem">${tailStats(s, winLabel(win))}
+    ${stat('TTFT p50', secs(s.ttft_p50_seconds), {title: 'Time to first token, median'})}
+    ${stat('KV cache mean / peak', pair(s.kv_cache_percent, s.kv_cache_peak_percent, v => pct(isNum(v) ? Math.round(v) : v)), {title: "Each replica's 5-minute peaks: their mean, and the highest"})}
+    ${stat('Preemptions', compact(s.preemptions), {title: 'Times a running request was set aside because the KV cache was full'})}
+    ${isNum(s.spec_decode_accept_percent) ? stat('Spec accept', pct(s.spec_decode_accept_percent), {title: 'Share of speculative tokens accepted'}) : ''}</div>` : '';
 }
 
 const maxOf = (ds, f) => Math.max(0, ...ds.map(d => f(d.windows[win]) || 0));
@@ -522,8 +538,8 @@ function siteTable(m, full) {
   const metered = ds.filter(d => isNum(J(d.windows[win])));
   const jLow = metered.length > 1 ? Math.min(...metered.map(d => J(d.windows[win]))) : null, cLow = metered.length > 1 ? Math.min(...metered.map(d => MG(d.windows[win]))) : null;
   return `<div class="scroll"><table class="sites${full ? ' full' : ''}">
-    <colgroup><col style="width:${full ? 25 : 35}%"><col style="width:${full ? 15 : 18}%"><col style="width:${full ? 7 : 11}%"><col style="width:${full ? 15 : 18}%"></colgroup>
-    <thead><tr><th>Site and hardware</th><th>Energy<br>J</th><th class="num">Grid<br>kg/kWh</th><th>CO₂<br>mg</th><th class="num opt">Per request<br>tok/s</th><th class="num opt">Prompt<br>cached</th>${full ? '<th class="num">GPU<br>use</th><th class="num">Mean<br>power</th><th class="num">Tokens<br>in / out</th>' : ''}</tr></thead>
+    <colgroup><col style="width:${full ? 23 : 35}%"><col style="width:${full ? 11 : 18}%"><col style="width:${full ? 7 : 11}%"><col style="width:${full ? 11 : 18}%"></colgroup>
+    <thead><tr><th>Site and hardware</th><th>Energy<br>J</th><th class="num">Grid<br>kg/kWh</th><th>CO₂<br>mg</th><th class="num opt">Per request<br>tok/s</th><th class="num opt">Prompt<br>cached</th>${full ? '<th class="num">KV cache<br>peak</th><th class="num">Preemp-<br>tions</th><th class="num">GPU<br>use</th><th class="num">Mean<br>power</th><th class="num">Tokens<br>in / out</th>' : ''}</tr></thead>
     <tbody>${ds.map(d => {
       const i = m.deployments.indexOf(d);
       const s = d.windows[win], j = J(s), c = MG(s);
@@ -533,7 +549,7 @@ function siteTable(m, full) {
       return `<tr class="${d.replicas ? '' : 'off'}"><td><div class="where"><span class="key">${letter(i)}</span>${esc(d.site.name)}</div>
         <div class="hw">${esc(hw(d))} · ${d.replicas ? d.replicas + (d.replicas === 1 ? ' replica' : ' replicas') : 'not serving now'}${d.site.subregion ? '' : ' · grid not mapped, US average used'}</div></td>${cells}
         <td class="num opt">${s ? num(s.decode_tokens_per_sec_per_request, 1) : NA}</td><td class="num opt">${s && isNum(s.cached_prompt_percent) ? num(s.cached_prompt_percent, 0) + '%' : NA}</td>
-        ${full ? `<td class="num">${s ? pct(s.gpu_util_percent) : NA}</td><td class="num">${s ? watts(s.power_watts) : NA}</td><td class="num">${s ? compact(s.prompt_tokens) + ' / ' + compact(s.generation_tokens) : NA}</td>` : ''}</tr>`;
+        ${full ? `<td class="num">${s && isNum(s.kv_cache_peak_percent) ? num(s.kv_cache_peak_percent, 0) + '%' : NA}</td><td class="num">${s ? compact(s.preemptions) : NA}</td><td class="num">${s ? pct(s.gpu_util_percent) : NA}</td><td class="num">${s ? watts(s.power_watts) : NA}</td><td class="num">${s ? compact(s.prompt_tokens) + ' / ' + compact(s.generation_tokens) : NA}</td>` : ''}</tr>`;
     }).join('')}</tbody></table></div>`;
 }
 
@@ -733,8 +749,8 @@ function renderSheetHead() {
   document.getElementById('sheet-head').innerHTML = `
     <h2 id="sheet-title">${esc(nameOf(m))}</h2>
     <p class="meta">${replicaLine(m)} · served as <code>${esc(m.model_name)}</code></p>
-    ${m.live ? `<div class="stats-head"><span>Now</span><span>updated ${new Date(data.updated_at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}</span></div><div class="stats">${liveStats(m.live)}</div>` : ''}
-    ${windowHead(m)}${siteTable(m, true)}
+    ${m.live ? `<div class="stats-head"><span>Now</span><span>updated ${new Date(data.updated_at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}</span></div><div class="stats">${liveStats(m.live)}${tailStats(m.live, '15 min')}</div>` : ''}
+    ${windowHead(m)}${siteTable(m, true)}${windowStats(m.windows[win])}
     <div style="margin:.8rem 0">${takeaways(m)}</div>${profile(m)}`;
   return true;
 }
@@ -748,6 +764,7 @@ const CHARTS = [
   {key: 'gen', title: 'Output', unit: 'tok/s', d: 1, note: 'all requests, wall-clock', f: s => s.generation_tokens_per_sec},
   {key: 'per', title: 'Per request', unit: 'tok/s', d: 1, note: 'while decoding', f: s => s.decode_tokens_per_sec_per_request},
   {key: 'cached', title: 'Prompt tokens cached', unit: '%', d: 0, max: 100, f: s => s.cached_prompt_percent},
+  {key: 'kv', title: 'KV cache', unit: '%', d: 0, max: 100, note: 'mean of 5-minute peaks', f: s => s.kv_cache_percent},
   {key: 'util', title: 'GPU utilisation', unit: '%', d: 0, max: 100, f: s => s.gpu_util_percent},
 ];
 // Four hues that stay distinct for colour-blind readers; later rows are grey.

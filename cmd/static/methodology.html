@@ -149,7 +149,19 @@ sum by (namespace, pod) (
   <strong>Per request</strong> is generated tokens divided by the seconds requests spent
   generating them, the speed one user sees. <strong>Decode</strong> is that speed times the
   number of requests generating at once. Live figures cover the last five minutes, except
-  the time to first token, which is a median over 15 minutes.
+  the time to first token, end-to-end time and queue wait, which cover 15 minutes.
+</p>
+<h3>KV cache and speculative decoding</h3>
+<p>
+  The KV cache holds the context of the requests a replica is running. The live figure is the
+  peak on the fullest replica. For a longer window, the mean and the highest of every replica's
+  five-minute peaks are given. When the cache fills, vLLM sets running requests aside and
+  recomputes them later, and each such event is counted as a preemption.
+</p>
+<p>
+  <strong>Spec accept</strong> is the share of tokens proposed by speculative decoding that the
+  model accepted. A dash means the model reported none. The 95th percentiles are given only
+  when at least 20 requests were completed.
 </p>
 <h3>Prometheus gaps</h3>
 <p>
