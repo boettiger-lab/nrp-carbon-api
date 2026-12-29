@@ -72,16 +72,20 @@ func approx(t *testing.T, name string, got *float64, want float64) {
 // with no power sensor, and a replica split over two nodes.
 func fixture(t *testing.T) *Snapshot {
 	f := fake{
-		"node":   {sr(with(pod("ca-inference-0"), "node", "ca1"), 1), sr(with(pod("ca-worker-0"), "node", "ca2"), 1), sr(with(pod("ne-0"), "node", "ne1"), 1), sr(with(pod("mo-0"), "node", "mo1"), 1)},
-		"up":     {sr(up("ca-inference-0", "org/M"), 2), sr(up("ne-0", "org/M"), 1), sr(up("mo-0", "org/M"), 1)},
-		"watts":  {sr(gpu("ca-inference-0", "ca1"), 600), sr(gpu("ca-worker-0", "ca2"), 400), sr(gpu("ne-0", "ne1"), 1000), sr(with(pod("tei-0"), "Hostname", "ne1", "modelName", "A10"), 87)},
-		"gpus":   {sr(gpu("ca-inference-0", "ca1"), 4), sr(gpu("ca-worker-0", "ca2"), 4), sr(gpu("ne-0", "ne1"), 8)},
-		"prompt": {sr(pod("ca-inference-0"), 270000), sr(pod("ne-0"), 270000), sr(pod("mo-0"), 900000)},
-		"cached": {sr(pod("ca-inference-0"), 0), sr(pod("ne-0"), 180000)},
-		"gen":    {sr(pod("ca-inference-0"), 30000), sr(pod("ne-0"), 30000), sr(pod("mo-0"), 30000)},
-		"reqs":   {sr(pod("ca-inference-0"), 30), sr(pod("ne-0"), 20), sr(pod("mo-0"), 50)},
-		"decode": {sr(pod("ca-inference-0"), 600), sr(pod("ne-0"), 300), sr(pod("mo-0"), 300)},
-		"busy":   {sr(pod("ca-inference-0"), 1), sr(pod("ne-0"), 0.5), sr(pod("mo-0"), 1)},
+		"node":    {sr(with(pod("ca-inference-0"), "node", "ca1"), 1), sr(with(pod("ca-worker-0"), "node", "ca2"), 1), sr(with(pod("ne-0"), "node", "ne1"), 1), sr(with(pod("mo-0"), "node", "mo1"), 1)},
+		"up":      {sr(up("ca-inference-0", "org/M"), 2), sr(up("ne-0", "org/M"), 1), sr(up("mo-0", "org/M"), 1)},
+		"watts":   {sr(gpu("ca-inference-0", "ca1"), 600), sr(gpu("ca-worker-0", "ca2"), 400), sr(gpu("ne-0", "ne1"), 1000), sr(with(pod("tei-0"), "Hostname", "ne1", "modelName", "A10"), 87)},
+		"gpus":    {sr(gpu("ca-inference-0", "ca1"), 4), sr(gpu("ca-worker-0", "ca2"), 4), sr(gpu("ne-0", "ne1"), 8)},
+		"prompt":  {sr(pod("ca-inference-0"), 270000), sr(pod("ne-0"), 270000), sr(pod("mo-0"), 900000)},
+		"cached":  {sr(pod("ca-inference-0"), 0), sr(pod("ne-0"), 180000)},
+		"gen":     {sr(pod("ca-inference-0"), 30000), sr(pod("ne-0"), 30000), sr(pod("mo-0"), 30000)},
+		"reqs":    {sr(pod("ca-inference-0"), 30), sr(pod("ne-0"), 20), sr(pod("mo-0"), 50)},
+		"decode":  {sr(pod("ca-inference-0"), 600), sr(pod("ne-0"), 300), sr(pod("mo-0"), 300)},
+		"busy":    {sr(pod("ca-inference-0"), 1), sr(pod("ne-0"), 0.5), sr(pod("mo-0"), 1)},
+		"kv":      {sr(pod("ca-inference-0"), 90), sr(pod("ne-0"), 30)},
+		"drafted": {sr(pod("ca-inference-0"), 1000), sr(pod("ne-0"), 3000)},
+		"accepts": {sr(pod("ca-inference-0"), 900), sr(pod("ne-0"), 1500)},
+		"preempt": {sr(pod("ca-inference-0"), 7)},
 	}
 	s := New(f)
 	s.now = func() time.Time { return t0 }
@@ -151,6 +155,21 @@ func TestDecodeIsPerRequestTimesRunning(t *testing.T) {
 	}
 	// 300 request-seconds in the half of the step it was busy: 2 at a time.
 	approx(t, "ne running", m.Deployments[1].Live.Running, 2)
+}
+
+func TestEngineMetrics(t *testing.T) {
+	m := fixture(t).Models[0]
+	for _, s := range []*Stats{m.Live, m.Windows["24h"]} {
+		approx(t, "kv mean, replicas that report it", s.KVMean, 60)
+		approx(t, "kv peak", s.KVPeak, 90)
+		approx(t, "acceptance, ratio of totals", s.SpecAccept, 60)
+		if s.Preempted != 7 {
+			t.Errorf("preemptions %v, want 7", s.Preempted)
+		}
+	}
+	if mo := m.Deployments[2].Live; mo.KVMean != nil || mo.SpecAccept != nil {
+		t.Errorf("replica without the metrics reports them: %+v", mo)
+	}
 }
 
 func TestMovedPodSplitsBySite(t *testing.T) {
