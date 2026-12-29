@@ -18,7 +18,7 @@ spec:
         runAsUser: 1000
       containers:
         - name: carbon-api
-          image: ghcr.io/boettiger-lab/carbon-api:2569b1615d7297dd05a9da4b036428550cd460fb
+          image: ghcr.io/boettiger-lab/carbon-api:c824611edc4c3209fc523601634ca6aae5b9cb98
           imagePullPolicy: Always
           ports:
             - containerPort: 8080
